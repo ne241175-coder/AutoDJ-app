@@ -913,11 +913,27 @@ function useDjControls(player) {
   return { eq, set, toggleKill, loop, loopTo, loopScale, echo, setEcho, reset: () => setEq(eqReset()) };
 }
 
-function DjPanel({ dj, playing }) {
+// いまの曲の区間の頭（キュー）: 元の曲の秒 → ミックスの時刻。この曲が鳴っている範囲だけ飛べる
+function cuePoints(player, index, detail) {
+  if (!detail || !detail.sections) return [];
+  const seg = player.layout.segments[index];
+  const it = player.plan.items[index];
+  if (!seg || it.track_id !== detail.id) return [];
+  const zero = seg.toPos(0);                      // ミックス 0 秒のときの、加工した音声の秒
+  return detail.sections.map((sc) => {
+    const mix = sc.start / (seg.rate || 1) - zero;
+    return { label: sc.label, role: sc.role, mix, ok: mix >= seg.mixStart - 0.01 && mix < seg.mixEnd - 2 };
+  });
+}
+
+function DjPanel({ dj, playing, cues, onCue, now }) {
   const { eq, set, toggleKill, loop, loopTo, loopScale, reset, echo, setEcho } = dj;
+  cues = cues.filter((c) => c.ok);                // ミックスで鳴らす範囲の区間だけ
+  const curCue = cues.reduce((k, c, i) => (c.mix <= now + 0.05 ? i : k), -1);
   const changed = eq.low || eq.mid || eq.high || eq.filter || Object.values(eq.kill).some(Boolean);
   const fl = eq.filter;
-  return html`<div class="djp" onClick=${(e) => e.stopPropagation()}>
+  return html`<div class="djp" onClick=${(e) => e.stopPropagation()}
+      title="キー: 1〜6 ループ / 0 抜ける / [ ] 半分・倍 / Z X C 低・中・高を消す / E エコー / R 戻す">
     <div class="djp-row">
       ${EQ_BANDS.map(([b, label, key]) => html`<div key=${b} class=${`djp-band${eq.kill[b] ? " killed" : ""}`}>
         <span class="djp-l">${label}</span>
@@ -950,8 +966,12 @@ function DjPanel({ dj, playing }) {
         onClick=${() => setEcho({ frac: f })} title=${`${l} 拍おきに返す`}>${l}</button>`)}
       <span class="djp-hint">拍</span>
     </div>
-    <div class="djp-st">${loop ? html`<b>🔁 ${loop.beats < 1 ? `1/${1 / loop.beats}` : loop.beats} 拍ループ中</b>・0 キーで抜ける`
-      : "1〜6 ループ・Z X C 低/中/高を消す・E エコー"}</div>
+    ${cues.length > 0 && html`<div class="djp-cue">
+      <span class="djp-l">CUE</span>
+      <div class="djp-cues">${cues.map((c, i) => html`<button key=${i} disabled=${!c.ok} class=${`djp-cb${i === curCue ? " on" : ""}${c.role && c.role.startsWith("chorus") ? " ch" : ""}`}
+        onClick=${() => onCue(c.mix)} title=${`${c.label} の頭へ`}>${c.label}</button>`)}</div>
+    </div>`}
+    ${loop && html`<div class="djp-st"><b>🔁 ${loop.beats < 1 ? `1/${1 / loop.beats}` : loop.beats} 拍ループ中</b>・0 キーで抜ける</div>`}
   </div>`;
 }
 
@@ -1000,6 +1020,8 @@ function PlayScreen({ tracks, plan, player, meta, onBack, onError, onFix }) {
   const [playing, setPlaying] = useState(player.playing);
   useRaf(() => { setNow(player.now()); setPlaying(player.playing); });
   const dj = useDjControls(player);
+  const curDetail = useDetail(plan.items[player.locate(now).index].track_id);
+  const cues = cuePoints(player, player.locate(now).index, curDetail);
   useVjBroadcast(player, plan);
   const [djOpen, setDjOpenS] = useState(() => { try { return localStorage.getItem("autodj.djpanel") !== "0"; } catch (e) { return true; } });
   const setDjOpen = (v) => { setDjOpenS(v); try { localStorage.setItem("autodj.djpanel", v ? "1" : "0"); } catch (e) { /* なし */ } };
@@ -1086,7 +1108,7 @@ function PlayScreen({ tracks, plan, player, meta, onBack, onError, onFix }) {
   if (!layers.length) layers.push({ i: index, g: 1 });
   const color = PICK[index % PICK.length];
 
-  return html`<div class="screen">
+  return html`<div class=${`screen${djOpen ? " dj-open" : ""}`}>
     <button class="back" style=${{ left: 36, top: 20 }} onClick=${onBack}>◀ 繋ぎ方へ</button>
     <div class="queue">
       ${plan.items.map((x, i) => html`<div key=${i} class=${`q click${i === index ? " on" : ""}`} onClick=${() => seekSong(i)}
@@ -1109,7 +1131,7 @@ function PlayScreen({ tracks, plan, player, meta, onBack, onError, onFix }) {
     </div>
     <div class="nowtitle" style=${{ fontSize: fitFont(it.title, 900, 46) }}>${ended ? "おしまい" : it.title}</div>
     <div class="nowsub">${ended ? "ディスクを押すと最初から" : `${fmt(player.locate(now).pos)} / この曲は ${fmt(it.end)} まで`}${dj.loop ? "・🔁 ループ中" : ""}</div>
-    ${djOpen && html`<${DjPanel} dj=${dj} playing=${playing} />`}
+    ${djOpen && html`<${DjPanel} dj=${dj} playing=${playing} now=${now} cues=${cues} onCue=${(t) => player.play(t)} />`}
 
     ${nearT && !ended && html`<div class="joinbox" style=${{ borderColor: STYLE[nearT.style || "auto"].color }}>
       <div class="jb-top"><span><span class="badge" style=${{ background: nearT.manual ? "#7be0a4" : "#ffe600" }}>${nearT.manual ? (nearT.kind === "シートのつなぎメモ" ? "人が決めたつなぎ" : "選び直した位置") : nearT.explain && nearT.explain.source === "auto" ? "自動検知" : "シート"}</span>
