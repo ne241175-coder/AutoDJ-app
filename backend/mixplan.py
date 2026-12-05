@@ -605,6 +605,12 @@ def _build(songs, lst, min_sec, chorus_grace, links):
                 manual[(i, i + 1)] = {"out": link["out"] + songs[i].sheet_offset,
                                       "in": link["in"] + songs[i + 1].sheet_offset,
                                       "unverified": bool(link.get("unverified"))}
+    # 登録したブリッジ（ジャンルをまたぐ橋）のつなぎ位置。シートのメモより強く、画面での選び直しより弱い
+    try:
+        from .bridges import links_for
+        manual.update(links_for([x.track_id for x in songs]))
+    except Exception:          # 橋の表が無い古い DB など。橋なしで続ける
+        pass
     for k, v in (links or {}).items():
         manual[(int(k), int(k) + 1)] = {"out": float(v["out"]), "in": float(v["in"]),
                                         "kind": v.get("kind", "選んだ候補"), "why": "画面で選び直し"}

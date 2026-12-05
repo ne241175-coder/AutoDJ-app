@@ -355,10 +355,10 @@ function SelectScreen({ step, options, picks, byTitle, onPick, onBack, routesOk,
   const crumbs = [0, 1, 2].map((k) => {
     const t = k < picks.length ? picks[k] : k === step ? cur : null;
     return html`<div key=${k} class="crumb">
-      ${k > 0 && html`<${Tri} size=${22} color=${PICK[k]} stroke=${3} />`}
+      ${k > 0 && html`<${Tri} size=${22} color=${PICK[k % PICK.length]} stroke=${3} />`}
       <div class="cj2" style=${{ opacity: k > step ? 0.25 : k === step ? 0.85 : 1 }}>
-        ${t ? html`<${Jacket} track=${t} size=${52} style=${{ boxShadow: `0 0 0 3px ${PICK[k]}` }} />`
-            : html`<div class="empty-jk" style=${{ borderColor: PICK[k] }}>${k + 1}</div>`}
+        ${t ? html`<${Jacket} track=${t} size=${52} style=${{ boxShadow: `0 0 0 3px ${PICK[k % PICK.length]}` }} />`
+            : html`<div class="empty-jk" style=${{ borderColor: PICK[k % PICK.length] }}>${k + 1}</div>`}
       </div>
     </div>`;
   });
@@ -503,19 +503,19 @@ function Explain({ tracksById, plan, k, auto, styles, onUseAlt, onPreview, previ
     <div class="ex-head">
       <span class="badge" style=${{ background: auto ? "#ffe600" : "#7be0a4" }}>${auto ? "自動検知" : "シートの手入力を使用"}</span>
       ${t.explored && html`<span class="trytag big" title="学習のため、点数が1位に近い候補を試しています">お試し</span>`}
-      <span class="ex-title">つなぎ目 ${k + 1}：<b style=${{ color: PICK[k] }}>${a.title}</b> の <b>${parts[0]}</b>（${fmt(t.out)}）
-        → <b style=${{ color: PICK[k + 1] }}>${b.title}</b> の <b>${parts[1]}</b>（${fmt(t.in)}）${t.manual ? "　※シートのメモ／選び直した位置" : ""}</span>
+      <span class="ex-title">つなぎ目 ${k + 1}：<b style=${{ color: PICK[k % PICK.length] }}>${a.title}</b> の <b>${parts[0]}</b>（${fmt(t.out)}）
+        → <b style=${{ color: PICK[(k + 1) % PICK.length] }}>${b.title}</b> の <b>${parts[1]}</b>（${fmt(t.in)}）${t.manual ? ((t.reasons || []).includes("ブリッジとして登録") ? "　※登録した橋の位置" : "　※シートのメモ／選び直した位置") : ""}</span>
     </div>
     <div class="ex-body">
       <div class="ex-left">
-        <${SongStrip} track=${ta} item=${a} auto=${auto} width=${WD} mark=${t.out} markColor=${PICK[k]} markLabel="ここで出る" side="down" />
+        <${SongStrip} track=${ta} item=${a} auto=${auto} width=${WD} mark=${t.out} markColor=${PICK[k % PICK.length]} markLabel="ここで出る" side="down" />
         <svg class="link" width=${WD} height="46" viewBox=${`0 0 ${WD} 46`}>
           <defs><linearGradient id=${`lg${k}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color=${PICK[k]} /><stop offset="1" stop-color=${PICK[k + 1]} /></linearGradient></defs>
+            <stop offset="0" stop-color=${PICK[k % PICK.length]} /><stop offset="1" stop-color=${PICK[(k + 1) % PICK.length]} /></linearGradient></defs>
           <path d=${`M ${xa} 0 C ${xa} 28, ${xb} 18, ${xb} 46`} fill="none" stroke=${`url(#lg${k})`} stroke-width="4" stroke-dasharray=${t.manual ? "6 5" : null} />
           <text x=${(xa + xb) / 2 + 8} y="28" fill=${st.color} font-size="13" font-weight="700">${st.label}</text>
         </svg>
-        <${SongStrip} track=${tb} item=${b} auto=${auto} width=${WD} mark=${t.in} markColor=${PICK[k + 1]} markLabel="ここから入る" side="up" />
+        <${SongStrip} track=${tb} item=${b} auto=${auto} width=${WD} mark=${t.in} markColor=${PICK[(k + 1) % PICK.length]} markLabel="ここから入る" side="up" />
       </div>
       <div class="ex-right">
         <div class="why"><span>テンポ</span><b>${a.bpm.toFixed(1)} → ${(b.orig_bpm ?? b.bpm).toFixed(1)} BPM</b>
@@ -544,7 +544,7 @@ function Explain({ tracksById, plan, k, auto, styles, onUseAlt, onPreview, previ
   </div>`;
 }
 
-function ConnectScreen({ tracks, selected, styles, setStyles, minSec, setMinSec, auto, setAuto, match, setMatch, explore, setExplore,
+function ConnectScreen({ fromSet, tracks, selected, styles, setStyles, minSec, setMinSec, auto, setAuto, match, setMatch, explore, setExplore,
                          onBack, onStart, onError }) {
   const menu = useMenu();
   const byId = useMemo(() => new Map(tracks.map((t) => [t.id, t])), [tracks]);
@@ -650,10 +650,14 @@ function ConnectScreen({ tracks, selected, styles, setStyles, minSec, setMinSec,
       ? `同梱の学習済み${plan.model.n_feedback ? `（あなたの評価 ${plan.model.n_feedback}回分）` : ""}`
       : `手で決めた値${plan.model.n_feedback ? `（評価 ${plan.model.n_feedback}回分）` : ""}`}` : "" },
     { sep: true },
-    { label: "◀ 3曲目を選び直す", onClick: onBack },
+    { label: fromSet ? "◀ セットに戻る" : "◀ 3曲目を選び直す", onClick: onBack },
   ];
 
-  const S = 166, gap = 230, x0 = (W - (3 * S + 2 * gap)) / 2;
+  // 3曲は大きく。セット（4曲以上）は横一列に収まるように小さくする
+  const n = selected.length, compact = n > 3;
+  const S = compact ? Math.max(56, Math.floor(1180 / (n + (n - 1) * 0.6))) : 166;
+  const gap = compact ? Math.floor(S * 0.6) : 230, x0 = (W - (n * S + (n - 1) * gap)) / 2;
+  const triSize = compact ? Math.min(60, Math.floor(gap * 0.8)) : 84;
   const xOf = (i) => x0 + i * (S + gap);
   const Y = 88;
 
@@ -667,8 +671,8 @@ function ConnectScreen({ tracks, selected, styles, setStyles, minSec, setMinSec,
     ${selected.map((id, i) => {
       const t = byId.get(id);
       const it = plan && plan.items[i];
-      return html`<div key=${id} class="cj" style=${{ left: xOf(i), top: Y, width: S }}>
-        <${Jacket} track=${t} size=${S} style=${{ boxShadow: `0 0 0 4px ${PICK[i]}` }} />
+      return html`<div key=${id} class=${`cj${compact ? " small" : ""}`} style=${{ left: xOf(i), top: Y, width: S }}>
+        <${Jacket} track=${t} size=${S} style=${{ boxShadow: `0 0 0 ${compact ? 3 : 4}px ${PICK[i % PICK.length]}` }} />
         <div class="t">${t ? t.title : id}</div>
         <div class="r">${it ? `${fmt(it.start)} → ${fmt(it.end)}（${Math.round(it.end - it.start)}秒）` : busy ? "計算中…" : ""}</div>
         ${it && html`<div class="r fx">${Math.round(it.bpm)} BPM${it.rate !== 1 ? html` <b>×${it.rate.toFixed(3)}</b>` : ""}
@@ -678,12 +682,13 @@ function ConnectScreen({ tracks, selected, styles, setStyles, minSec, setMinSec,
     ${selected.slice(1).map((_, k) => {
       const st = styles[k] || "auto";
       const cx = xOf(k) + S + gap / 2;
-      return html`<div key=${k} class=${`arrow${sel === k ? " sel" : ""}`} style=${{ left: cx - 90, width: 180, top: Y + 20 }}>
+      const aw = compact ? gap + 24 : 180;
+      return html`<div key=${k} class=${`arrow${sel === k ? " sel" : ""}${compact ? " small" : ""}`} style=${{ left: cx - aw / 2, width: aw, top: Y + (compact ? Math.max(0, S / 2 - triSize / 2 - 6) : 20) }}>
         <button title="繋ぎ方を選ぶ" onClick=${(e) => { e.stopPropagation(); setSel(k); setOpen(open === k ? null : k); }}>
-          <${Tri} size=${84} color=${STYLE[st].color} /></button>
+          <${Tri} size=${triSize} color=${STYLE[st].color} /></button>
         <div class="lab" style=${{ color: STYLE[st].color }}>${STYLE[st].label}${plan && plan.transitions[k] && plan.transitions[k].explored
           ? html`<span class="trytag">お試し</span>` : ""}</div>
-        <button class="seebtn" onClick=${(e) => { e.stopPropagation(); setSel(k); }}>${sel === k ? "▼ 解説中" : "つなぎ目を見る"}</button>
+        <button class="seebtn" onClick=${(e) => { e.stopPropagation(); setSel(k); }}>${sel === k ? (compact ? "▼" : "▼ 解説中") : compact ? "見る" : "つなぎ目を見る"}</button>
       </div>`;
     })}
 
@@ -691,7 +696,7 @@ function ConnectScreen({ tracks, selected, styles, setStyles, minSec, setMinSec,
       const st = styles[open] || "auto";
       const cx = xOf(open) + S + gap / 2;
       const hv = hover && hover.k === open ? hover : null;
-      return html`<div class="pop" style=${{ left: Math.max(20, Math.min(W - 355, cx - 168)), top: Y + 160, borderColor: STYLE[st].color }}
+      return html`<div class="pop" style=${{ left: Math.max(20, Math.min(W - 355, cx - 168)), top: Y + (compact ? S + 70 : 160), borderColor: STYLE[st].color }}
         onClick=${(e) => e.stopPropagation()} onMouseLeave=${stopPreview}>
         <h3>繋ぎ方を選択してね</h3>
         ${STYLE_ORDER.map((s) => html`<button key=${s} class=${`opt${s === st ? " on" : ""}`}
@@ -719,7 +724,7 @@ function ConnectScreen({ tracks, selected, styles, setStyles, minSec, setMinSec,
     </div>
     ${plan && (plan.warnings || []).length > 0 && html`<div class="planwarn" title=${plan.warnings.join("\n")}>
       ⚠ ${plan.warnings[0]}${plan.warnings.length > 1 ? `（ほか ${plan.warnings.length - 1} 件）` : ""}</div>`}
-    <button class="back" style=${{ left: 40, top: 772 }} onClick=${onBack}>◀ 曲を選び直す</button>
+    <button class="back" style=${{ left: 40, top: 772 }} onClick=${onBack}>${fromSet ? "◀ セットに戻る" : "◀ 曲を選び直す"}</button>
     <button class="next" style=${{ left: 1060, top: 760 }} disabled=${!plan || busy}
       onClick=${(e) => { e.stopPropagation(); stopPreview(); onStart(plan, { picks: picksForFeedback(), auto, songs: selected, req }); }}>スタート <${Tri} size=${48} color="#ff3df2" stroke=${4} /></button>
   </div>`;
@@ -840,7 +845,7 @@ function RatePanel({ plan, player, meta, done = {}, onClose, onSave, saving, onF
       const x = r[k] || {};
       const alts = (t.alternatives || []).filter((c) => c.features).slice(0, 3);
       return html`<div key=${k} class="rate-row">
-        <div class="rate-t"><b style=${{ color: PICK[k] }}>${plan.items[k].title}</b> → <b style=${{ color: PICK[k + 1] }}>${plan.items[k + 1].title}</b>
+        <div class="rate-t"><b style=${{ color: PICK[k % PICK.length] }}>${plan.items[k].title}</b> → <b style=${{ color: PICK[(k + 1) % PICK.length] }}>${plan.items[k + 1].title}</b>
           <span>${t.kind}（${fmt(t.out)} → ${fmt(t.in)}）</span>
           ${t.explored && html`<span class="trytag" title="本来の1位と比べて学習します">お試し</span>`}</div>
         ${isDone(k) ? html`<div class="rate-b"><span class="rate-done">${done[k] === "good" ? "👍 良い" : "👎 微妙"}（再生中に評価済み）</span></div>` : html`<div class="rate-b">
@@ -958,7 +963,8 @@ function PlayScreen({ tracks, plan, player, meta, onBack, onError, onFix }) {
   return html`<div class="screen">
     <button class="back" style=${{ left: 36, top: 20 }} onClick=${onBack}>◀ 繋ぎ方へ</button>
     <div class="queue">
-      ${plan.items.map((x, i) => html`<div key=${i} class=${`q click${i === index ? " on" : ""}`} onClick=${() => seekSong(i)}>
+      ${plan.items.map((x, i) => html`<div key=${i} class=${`q click${i === index ? " on" : ""}`} onClick=${() => seekSong(i)}
+          ref=${i === index ? (el) => { if (el && el.parentNode && el.parentNode.scrollHeight > el.parentNode.clientHeight) el.scrollIntoView({ block: "nearest", behavior: "smooth" }); } : null}>
         <${Jacket} track=${byId.get(x.track_id)} size=${56} style=${{ boxShadow: i === index ? `0 0 0 3px ${PICK[i % PICK.length]}` : null }} />
         <div style=${{ minWidth: 0 }}><div class="t">${x.title}</div>
           <div class="s">${fmt(x.start)} → ${fmt(x.end)}</div>
@@ -1835,6 +1841,324 @@ function CheckScreen({ onBack, onError, onSaved, initial }) {
 }
 
 // ---------------------------------------------------------------- 全体
+// ---------------------------------------------------------------- ジャンルをまたぐ（橋を探す・セットを組む・登録した橋）
+// 仕様書 7A 章。候補を試聴 → 良ければ評価を付けて「橋」として登録 → 登録した橋を境目に使って、ジャンルのブロックを並べる
+const KIND_JA = { tempo: "テンポ", key: "キー", groove: "ノリ" };
+const BLOCK_COLOR = ["#00b2ff", "#00ff4d", "#ff3df2", "#ffe600", "#ff7a59", "#b07cff"];
+const genreColor = (g) => `hsl(${hashHue(g)},70%,62%)`;
+
+function GenreChips({ genres, small }) {
+  if (!genres || !genres.length) return html`<span class="bx-nog">ジャンルなし</span>`;
+  return genres.map((g) => html`<i key=${g} class=${`bx-g${small ? " s" : ""}`} style=${{ background: genreColor(g) }}>${g}</i>`);
+}
+
+function GenreEdit({ track, known, onSaved, onError }) {
+  const [edit, setEdit] = useState(null);
+  const save = async () => {
+    try {
+      const r = await post(`/api/tracks/${track.id}/genres`, { genres: edit });
+      setEdit(null);
+      onSaved(r);
+    } catch (e) { onError(e.message); }
+  };
+  if (edit == null) return html`<span class="bx-ge"><${GenreChips} genres=${track.genres} small />
+    <button class="bx-pen" title="ジャンルを直す" onClick=${(e) => { e.stopPropagation(); setEdit((track.genres || []).join(", ")); }}>✎</button></span>`;
+  return html`<span class="bx-ge" onClick=${(e) => e.stopPropagation()}>
+    <input class="bx-gin" autoFocus list="bx-genres" value=${edit} placeholder="例: Rock, Funk（空で元に戻す）"
+      onInput=${(e) => setEdit(e.target.value)} onKeyDown=${(e) => { if (e.key === "Enter") save(); if (e.key === "Escape") setEdit(null); }} />
+    <datalist id="bx-genres">${known.map((g) => html`<option key=${g} value=${g} />`)}</datalist>
+    <button class="mini strong" onClick=${save}>保存</button><button class="mini" onClick=${() => setEdit(null)}>やめる</button>
+  </span>`;
+}
+
+function Stars({ value, onChange }) {
+  return html`<span class="bx-stars">${[1, 2, 3, 4, 5].map((n) => html`<button key=${n} class=${n <= (value || 0) ? "on" : ""}
+    title=${["", "合わない", "いまいち", "ふつう", "良い", "とても良い"][n]} onClick=${() => onChange(n)}>★</button>`)}</span>`;
+}
+
+// 2曲のつなぎを試聴する（つなぎ目の前後だけ）。登録した橋なら登録した位置で鳴る（サーバの計画が使う）
+function usePairPreview(onError) {
+  const cur = useRef(null);
+  const [playing, setPlaying] = useState(null);
+  const stop = () => { if (cur.current) cur.current.stop(); cur.current = null; setPlaying(null); };
+  useEffect(() => stop, []);
+  const planOf = (a, b) => post("/api/plan", { songs: [a, b], min_sec: 60, chorus_grace: 15, use_sheet: false, match_bpm: true, match_key: true });
+  const play = async (a, b, key) => {
+    if (playing === key) return stop();
+    stop();
+    setPlaying(`${key}:load`);
+    try {
+      await audioContext().resume();
+      const p = await planOf(a, b);
+      const pl = new MixPlayer(withStyles(p, ["auto"]));
+      cur.current = pl;
+      await pl.load();
+      if (cur.current !== pl) return;
+      setPlaying(key);
+      pl.onend = () => cur.current === pl && setPlaying(null);
+      await pl.preview(0, 10, 14);
+    } catch (e) { setPlaying(null); onError(e.message); }
+  };
+  return { play, stop, playing, planOf };
+}
+
+function BridgeScreen({ tracks, onBack, onError, onTracksChanged, onUseSet, init }) {
+  const menu = useMenu();
+  const [tab, setTab] = useState(init && init.tab || "find");
+  const [info, setInfo] = useState(null);               // 登録した橋・重み・ジャンルの曲数
+  const reloadInfo = () => api("/api/bridges/list").then(setInfo).catch((e) => onError(e.message));
+  useEffect(() => { reloadInfo(); }, []);
+  const byId = useMemo(() => new Map(tracks.map((t) => [t.id, t])), [tracks]);
+  const ok = tracks.filter(usable);
+  const known = (info ? info.genres.map((g) => g.genre) : []);
+  const pv = usePairPreview(onError);
+  useEffect(() => pv.stop, [tab]);
+
+  // ---- 橋を探す
+  const [gf, setGf] = useState("");
+  const [q, setQ] = useState("");
+  const [fromId, setFromId] = useState(init && init.from || null);
+  const [toGenre, setToGenre] = useState("");
+  const [cands, setCands] = useState(null);
+  const [rate, setRate] = useState(null);               // {to, rating, memo, saving}
+  const [manualTo, setManualTo] = useState("");
+  const loadCands = () => {
+    if (!fromId) return;
+    setCands(null);
+    api(`/api/bridges?from=${fromId}&limit=12${toGenre ? `&to_genre=${encodeURIComponent(toGenre)}` : ""}`)
+      .then(setCands).catch((e) => { setCands({ items: [], error: e.message }); });
+  };
+  useEffect(() => { setRate(null); loadCands(); }, [fromId, toGenre]);
+  const list = ok.filter((t) => (!gf || (t.genres || []).includes(gf)) && (!q || t.title.toLowerCase().includes(q.toLowerCase())));
+
+  const register = async (to, rating, memo, source) => {
+    setRate((r) => r && { ...r, saving: true });
+    try {
+      // 試聴したのと同じつなぎ位置で登録する（セットでもこの位置でつなぐ）
+      const p = await pv.planOf(fromId, to);
+      const t = p.transitions[0] || {};
+      await post("/api/bridges", { from: fromId, to, out: t.out, in: t.in, rating, memo, source });
+      setRate(null);
+      reloadInfo();
+      loadCands();
+    } catch (e) { onError(e.message); setRate((r) => r && { ...r, saving: false }); }
+  };
+  const remove = async (id) => {
+    try { await api(`/api/bridges/${id}`, { method: "DELETE" }); reloadInfo(); loadCands(); } catch (e) { onError(e.message); }
+  };
+  const candRow = (c, manual) => {
+    const t = byId.get(c.id);
+    const key = `c${c.id}`;
+    const pl = pv.playing && pv.playing.startsWith(key);
+    return html`<div key=${key} class=${`bx-c${c.registered ? " reg" : ""}`}>
+      <${Jacket} track=${t} size=${54} />
+      <div class="bx-cm">
+        <div class="bx-ct"><b>${c.title}</b><${GenreChips} genres=${c.genres} small />
+          ${c.registered && html`<span class="bx-regtag">登録した橋 ${"★".repeat(c.registered.rating || 0)}</span>`}
+          ${manual && html`<span class="bx-regtag man">自分で選んだ曲</span>`}</div>
+        <div class="bx-cw">${(c.kinds || []).map((k) => html`<i key=${k} class="bx-k">${KIND_JA[k]}</i>`)}
+          <span>${c.why.length ? c.why.join(" / ") : "共通点は少なめ"}</span>
+          ${c.registered && c.registered.memo && html`<em>「${c.registered.memo}」</em>`}</div>
+      </div>
+      <div class="bx-sc" title="テンポ・キー・ノリの近さ（評価から学んだ重みで合計）">${pct(c.score)}</div>
+      <button class=${`mini${pl ? " on" : ""}`} onClick=${() => pv.play(fromId, c.id, key)}>
+        ${pv.playing === `${key}:load` ? "読み込み中…" : pl ? "■ 止める" : "▶ 試聴"}</button>
+      <button class="mini strong" onClick=${() => setRate(rate && rate.to === c.id ? null
+        : { to: c.id, rating: c.registered ? c.registered.rating : 4, memo: c.registered ? c.registered.memo : "", source: manual ? "manual" : "auto" })}>
+        ${c.registered ? "評価を直す" : "★ 登録"}</button>
+      ${rate && rate.to === c.id && html`<div class="bx-rate">
+        <span>このつなぎは？</span><${Stars} value=${rate.rating} onChange=${(n) => setRate((r) => ({ ...r, rating: n }))} />
+        <input class="bx-memo" placeholder="メモ（例: サビ終わりでカットが気持ちいい）" value=${rate.memo} maxLength="200"
+          onInput=${(e) => { const v = e.target.value; setRate((r) => ({ ...r, memo: v })); }} />
+        <button class="mini strong" disabled=${rate.saving} onClick=${() => register(c.id, rate.rating, rate.memo, rate.source)}>
+          ${rate.saving ? "登録中…" : "登録する"}</button>
+        ${c.registered && html`<button class="mini" onClick=${() => remove(c.registered.id)}>登録をやめる</button>`}
+      </div>`}
+    </div>`;
+  };
+  const [manual, setManual] = useState(null);
+  useEffect(() => {
+    setManual(null);
+    if (!manualTo || !fromId) return;
+    // 候補に出ない曲（同じジャンル・点数が低い）も、自分で2曲を選んで橋にできる
+    api(`/api/bridges?from=${fromId}&limit=1000&all=1`)
+      .then((r) => setManual(r.items.find((x) => x.id === +manualTo) || null)).catch((e) => onError(e.message));
+  }, [manualTo, fromId]);
+
+  const from = fromId && byId.get(fromId);
+  const findTab = html`
+    <div class="bx-list">
+      <div class="bx-gf">
+        <button class=${`mini${!gf ? " on" : ""}`} onClick=${() => setGf("")}>すべて</button>
+        ${(info ? info.genres : []).map((g) => html`<button key=${g.genre} class=${`mini${gf === g.genre ? " on" : ""}`}
+          onClick=${() => setGf(gf === g.genre ? "" : g.genre)}>${g.genre} ${g.n}</button>`)}
+      </div>
+      <input class="ck-q" placeholder="曲名でさがす" value=${q} onInput=${(e) => setQ(e.target.value)} />
+      <div class="ck-items">
+        ${list.length === 0 && html`<div class="ck-empty">曲がありません</div>`}
+        ${list.map((t) => html`<div key=${t.id} class=${`ck-item bx-item${t.id === fromId ? " on" : ""}`} onClick=${() => setFromId(t.id)}>
+          <span class="t">${t.title}</span>
+          <span class="b"><${GenreEdit} track=${t} known=${known} onError=${onError}
+            onSaved=${() => { onTracksChanged(); reloadInfo(); if (fromId) loadCands(); }} /></span>
+        </div>`)}
+      </div>
+    </div>
+    ${!from ? html`<div class="ck-hint">左から「出る曲」を選ぶと、別のジャンルへ移れる曲（橋の候補）が出ます。<br />
+      試聴して良ければ ★ を付けて登録 → 「セットを組む」で、ジャンルの境目に使います。<br />
+      <span class="bx-tip">ジャンルは ✎ で付けられます（自由に書けます。例: Rock・アイドル・EDM）</span></div>`
+    : html`<div class="bx-main">
+      <div class="bx-head"><${Jacket} track=${from} size=${64} />
+        <div><b>${from.title}</b><div class="bx-hs"><${GenreChips} genres=${from.genres} />
+          <span>${Math.round(from.bpm || 0)} BPM・${from.camelot || "-"}${cands && cands.from && cands.from.groove_name ? `・${cands.from.groove_name}` : ""}</span></div></div>
+        <div class="bx-tg"><span>移る先:</span>
+          <button class=${`mini${!toGenre ? " on" : ""}`} onClick=${() => setToGenre("")}>別のジャンルすべて</button>
+          ${(info ? info.genres : []).filter((g) => !(from.genres || []).includes(g.genre)).slice(0, 8).map((g) => html`<button key=${g.genre}
+            class=${`mini${toGenre === g.genre ? " on" : ""}`} onClick=${() => setToGenre(toGenre === g.genre ? "" : g.genre)}>${g.genre}</button>`)}
+        </div>
+      </div>
+      <div class="bx-cands">
+        ${!cands ? html`<div class="ck-empty">候補を計算しています…</div>`
+          : cands.error ? html`<div class="ck-empty">${cands.error}</div>`
+          : cands.items.length === 0 ? html`<div class="ck-empty">${(from.genres || []).length === 0
+            ? "この曲にジャンルが付いていません。✎ でジャンルを付けてください" : "別のジャンルの曲がありません。ほかの曲にジャンルを付けてください"}</div>`
+          : cands.items.map((c) => candRow(c, false))}
+        ${manual && !(cands && cands.items.some((x) => x.id === manual.id)) && candRow(manual, true)}
+      </div>
+      <div class="bx-man"><span>候補に無い曲と組む:</span>
+        <select value=${manualTo} onChange=${(e) => setManualTo(e.target.value)}>
+          <option value="">曲を選ぶ…</option>
+          ${ok.filter((t) => t.id !== fromId).map((t) => html`<option key=${t.id} value=${t.id}>${t.title}${(t.genres || []).length ? `（${t.genres.join("・")}）` : ""}</option>`)}
+        </select></div>
+    </div>`}`;
+
+  // ---- セットを組む
+  const [blocks, setBlocks] = useState(() => {
+    try { const b = JSON.parse(localStorage.getItem("autodj.setblocks")); if (Array.isArray(b) && b.length) return b; } catch (e) { /* なし */ }
+    return [{ genre: "", n: 4 }, { genre: "", n: 4 }];
+  });
+  useEffect(() => { try { localStorage.setItem("autodj.setblocks", JSON.stringify(blocks)); } catch (e) { /* なし */ } }, [blocks]);
+  useEffect(() => {   // ジャンルが空のブロックに、曲の多いジャンルを入れておく
+    if (!info || !blocks.some((b) => !b.genre)) return;
+    const gs = info.genres.map((g) => g.genre);
+    setBlocks(blocks.map((b, i) => (b.genre ? b : { ...b, genre: gs.find((g) => !blocks.some((x) => x.genre === g)) || gs[i] || "" })));
+  }, [info]);
+  const [start, setStart] = useState("");
+  const [built, setBuilt] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const setBlock = (i, v) => { setBlocks(blocks.map((b, k) => (k === i ? { ...b, ...v } : b))); setBuilt(null); };
+  const build = async () => {
+    setBusy(true);
+    try {
+      setBuilt(await post("/api/set", { blocks, start: start ? +start : null }));
+    } catch (e) { onError(e.message); }
+    setBusy(false);
+  };
+  const g0 = blocks[0] && blocks[0].genre;
+  const setView = html`
+    <div class="bx-blocks">
+      <div class="bx-sh">ブロック（上から順にかけます）</div>
+      ${blocks.map((b, i) => html`<div key=${i} class="bx-blk" style=${{ borderColor: BLOCK_COLOR[i % BLOCK_COLOR.length] }}>
+        <span class="bx-bn" style=${{ background: BLOCK_COLOR[i % BLOCK_COLOR.length] }}>${i + 1}</span>
+        <select value=${b.genre} onChange=${(e) => setBlock(i, { genre: e.target.value })}>
+          <option value="">ジャンル…</option>
+          ${(info ? info.genres : []).map((g) => html`<option key=${g.genre} value=${g.genre}>${g.genre}（${g.n}曲）</option>`)}
+        </select>
+        <span class="bx-n"><button class="mini" onClick=${() => setBlock(i, { n: Math.max(1, b.n - 1) })}>−</button>
+          <b>${b.n}</b> 曲<button class="mini" onClick=${() => setBlock(i, { n: Math.min(15, b.n + 1) })}>＋</button></span>
+        ${blocks.length > 1 && html`<button class="mini" title="このブロックを消す" onClick=${() => { setBlocks(blocks.filter((_, k) => k !== i)); setBuilt(null); }}>×</button>`}
+        ${i < blocks.length - 1 && html`<div class="bx-arrow">↓ 橋</div>`}
+      </div>`)}
+      ${blocks.length < 6 && html`<button class="mini" onClick=${() => { setBlocks([...blocks, { genre: "", n: 3 }]); setBuilt(null); }}>＋ ブロックを足す</button>`}
+      <div class="bx-sh">最初の曲（任意）</div>
+      <select class="bx-start" value=${start} onChange=${(e) => { setStart(e.target.value); setBuilt(null); }}>
+        <option value="">おまかせ</option>
+        ${ok.filter((t) => g0 && (t.genres || []).includes(g0)).map((t) => html`<option key=${t.id} value=${t.id}>${t.title}</option>`)}
+      </select>
+      <button class="mini strong bx-build" disabled=${busy || blocks.some((b) => !b.genre)} onClick=${build}>${busy ? "組んでいます…" : "セットを組む"}</button>
+      <div class="bx-note">境目には、登録した橋（★2 以上・評価の高い順）を使います。無いところは候補の1位を使います。<br />
+        ブロックの中は「つながりやすい順」で選びます。</div>
+    </div>
+    <div class="bx-set">
+      ${!built ? html`<div class="ck-empty bx-empty">左でジャンルと曲数を決めて「セットを組む」を押してください<br />
+        例: J-pop 4 曲 → 橋 → Rock 3 曲 → 橋 → Funk 3 曲</div>` : html`
+        <div class="bx-sl">
+          ${built.songs.map((s, k) => {
+            const t = byId.get(s.id);
+            const br = built.bridges.find((b) => b.at === k);
+            return html`<div key=${k}>
+              <div class="bx-si" style=${{ borderLeftColor: BLOCK_COLOR[s.block % BLOCK_COLOR.length] }}>
+                <span class="bx-no">${k + 1}</span><${Jacket} track=${t} size=${40} />
+                <b>${s.title}</b><${GenreChips} genres=${s.genres} small />
+                ${s.role === "start" && html`<span class="bx-role">最初の曲</span>`}
+              </div>
+              ${br && html`<div class=${`bx-br${br.registered ? " reg" : ""}`}>
+                <span class="bx-bl">${br.registered ? `🌉 登録した橋 ${"★".repeat(br.rating || 0)}` : "🌉 候補の1位（未登録）"}</span>
+                ${(br.kinds || []).map((x) => html`<i key=${x} class="bx-k">${KIND_JA[x]}</i>`)}
+                <span class="bx-bw">${br.why.join(" / ") || "共通点は少なめ"}${br.memo ? `「${br.memo}」` : ""}</span>
+                <button class=${`mini${pv.playing && pv.playing.startsWith(`s${k}`) ? " on" : ""}`}
+                  onClick=${() => pv.play(br.from_id, br.to_id, `s${k}`)}>${pv.playing === `s${k}:load` ? "読み込み中…" : pv.playing === `s${k}` ? "■" : "▶ 試聴"}</button>
+                ${!br.registered && html`<button class="mini" onClick=${() => { setTab("find"); setFromId(br.from_id); setManualTo(String(br.to_id)); }}>評価して登録へ</button>`}
+              </div>`}
+            </div>`;
+          })}
+        </div>
+        ${built.warnings.length > 0 && html`<div class="bx-warn">${built.warnings.map((w, i) => html`<div key=${i}>⚠ ${w}</div>`)}</div>`}
+        <div class="bx-go">
+          <span>${built.songs.length} 曲・橋 ${built.bridges.length} 本（登録済み ${built.bridges.filter((b) => b.registered).length}）</span>
+          <button class="mini" onClick=${build}>組み直す</button>
+          <button class="next bx-next" onClick=${() => { pv.stop(); onUseSet(built.songs.map((s) => byId.get(s.id)).filter(Boolean)); }}>
+            繋ぎ方へ <${Tri} size=${36} color="#ffe600" stroke=${4} /></button>
+        </div>`}
+    </div>`;
+
+  // ---- 登録した橋
+  const m = info && info.model;
+  const listTab = html`<div class="bx-reg">
+    <div class="bx-model">${m && (m.source === "learned"
+      ? html`<b>評価 ${m.n_rated} 件から学んだ重み</b>`
+      : html`<b>初期の重み</b><span>（評価が 3 件たまると、評価から学び直します。いま ${m.n_rated} 件）</span>`)}
+      ${m && ["tempo", "key", "groove"].map((k) => html`<span key=${k} class="bx-w"><i>${KIND_JA[k]}</i>
+        <span class="bar"><span style=${{ width: `${m.weights[k] * 100}%` }}></span></span>${pct(m.weights[k])}</span>`)}
+    </div>
+    ${!info ? html`<div class="ck-empty">読み込み中…</div>` : info.bridges.length === 0
+      ? html`<div class="ck-empty bx-empty">まだ橋がありません。「橋を探す」で候補を試聴して、★ を付けて登録してください</div>`
+      : html`<div class="bx-rl">${info.bridges.map((b) => {
+        const key = `r${b.id}`;
+        return html`<div key=${b.id} class="bx-r">
+          <${Jacket} track=${byId.get(b.from_id)} size=${44} /><div class="bx-rt"><b>${b.from_title}</b><${GenreChips} genres=${b.from_genres} small /></div>
+          <span class="bx-ra">→</span>
+          <${Jacket} track=${byId.get(b.to_id)} size=${44} /><div class="bx-rt"><b>${b.to_title}</b><${GenreChips} genres=${b.to_genres} small /></div>
+          <span class="bx-rs">${"★".repeat(b.rating || 0)}<span class="dim">${"★".repeat(5 - (b.rating || 0))}</span></span>
+          <span class="bx-rk">${b.kinds.map((x) => html`<i key=${x} class="bx-k">${KIND_JA[x]}</i>`)}</span>
+          <span class="bx-rm">${b.memo}</span>
+          <button class=${`mini${pv.playing && pv.playing.startsWith(key) ? " on" : ""}`} onClick=${() => pv.play(b.from_id, b.to_id, key)}>
+            ${pv.playing === `${key}:load` ? "…" : pv.playing === key ? "■" : "▶"}</button>
+          <button class="mini" onClick=${() => { setTab("find"); setFromId(b.from_id); setToGenre(""); }}>直す</button>
+          <button class="mini" onClick=${() => remove(b.id)}>消す</button>
+        </div>`;
+      })}</div>`}
+  </div>`;
+
+  menu.current = [
+    { head: "ジャンルをまたぐ" },
+    { label: "橋を探す", onClick: () => setTab("find") },
+    { label: "セットを組む", onClick: () => setTab("set") },
+    { label: "登録した橋", onClick: () => setTab("list"), sub: info ? `${info.bridges.length} 本` : "" },
+    { sep: true },
+    { label: "◀ もどる", onClick: onBack },
+  ];
+  return html`<div class="screen check bx">
+    <button class="back" style=${{ left: 36, top: 20 }} onClick=${() => { pv.stop(); onBack(); }}>◀ もどる</button>
+    <div class="ck-title">ジャンルをまたぐ</div>
+    <div class="ck-sub">別のジャンルへ移れる「橋」を見つけて登録し、ジャンルのブロックをつないだセットを組みます</div>
+    <div class="bx-tabs">
+      ${[["find", "橋を探す"], ["set", "セットを組む"], ["list", `登録した橋${info ? ` ${info.bridges.length}` : ""}`]].map(([k, l]) =>
+        html`<button key=${k} class=${tab === k ? "on" : ""} onClick=${() => setTab(k)}>${l}</button>`)}
+    </div>
+    ${tab === "find" ? findTab : tab === "set" ? setView : listTab}
+  </div>`;
+}
+
 function App() {
   const scale = useScale();
   const [screen, setScreen] = useState("boot");
@@ -1869,6 +2193,8 @@ function App() {
   const [jobs, setJobs] = useState([]);          // 追加中・追加した曲（サーバの仕事）
   const [toast, setToast] = useState(null);
   const [backTo, setBackTo] = useState("select");  // 「構成を確かめる」から戻る画面
+  const [bridgeBack, setBridgeBack] = useState("select");   // 「ジャンルをまたぐ」から戻る画面
+  const [fromSet, setFromSet] = useState(false);   // 繋ぎ方の画面の曲が「セットを組む」から来たか
   const [checkInit, setCheckInit] = useState(null); // 評価の「直す」から開いたときの曲と、直すもの（beat / section）
   const seen = useRef(null);                     // 終わったのを知らせ済みの仕事
 
@@ -2060,8 +2386,11 @@ function App() {
       onClick: () => { setPickMode("routes"); setPicks([]); setScreen("select"); } },
     { sep: true },
     ...(screen !== "survey" && (screen !== "select" || picks.length || surveyMode) ? [{ label: surveyMode ? "最初から（アンケートから）" : "最初から（1曲目を選び直す）",
-      onClick: () => { if (player) player.stop(); setPicks([]); if (surveyMode) { setAnswers({}); setLive(null); setScreen("survey"); } else setScreen("select"); } }] : []),
+      onClick: () => { if (player) player.stop(); setPicks([]); setFromSet(false); if (surveyMode) { setAnswers({}); setLive(null); setScreen("survey"); } else setScreen("select"); } }] : []),
     { sep: true },
+    { label: "🌉 ジャンルをまたぐ", sub: "橋を探す・セットを組む", onClick: () => { if (player) player.stop();
+      if (screen !== "bridge") setBridgeBack(screen === "play" || screen === "loading" || screen === "check" ? (picks.length > 1 ? "connect" : "select") : screen);
+      setScreen("bridge"); } },
     { label: "構成を確かめる", sub: "聞いて区切り・拍を直す", onClick: () => { if (player) player.stop(); setBackTo(screen); setCheckInit(null); setScreen("check"); } },
     { label: "旧画面（曲ごとの解析を見る）", onClick: () => window.open("/classic", "_blank") },
   ];
@@ -2076,12 +2405,16 @@ function App() {
     notes=${notes} canBackFirst=${!!surveyMode}
     hint=${!surveyMode ? null : step === 0 ? (Array.isArray(roots) ? `アンケートから ${roots.length} 曲` : "全曲から") : "つながりやすい順（全曲から）"}
     emptyText=${!surveyMode ? null : step === 0 ? "使える曲がありません（☰ → 曲を追加）" : rec && rec.key === recId ? "ほかに使える曲がありません" : "おすすめを計算しています…"}
-    onPick=${(t) => { const p = [...picks, t]; setPicks(p); if (p.length === 3) setScreen("connect"); }}
+    onPick=${(t) => { const p = [...picks, t]; setPicks(p); if (p.length === 3) { setFromSet(false); setScreen("connect"); } }}
     onBack=${() => (step === 0 ? setScreen("survey") : setPicks(picks.slice(0, -1)))} />`;
   else if (screen === "connect") body = html`<${ConnectScreen} tracks=${tracks} selected=${picks.map((t) => t.id)}
     styles=${styles} setStyles=${setStyles} minSec=${minSec} setMinSec=${setMinSec} auto=${auto} setAuto=${setAuto}
     match=${match} setMatch=${setMatch} explore=${explore} setExplore=${setExplore}
-    onError=${setErr} onBack=${() => { setPicks(picks.slice(0, 2)); setScreen("select"); }} onStart=${start} />`;
+    onError=${setErr} fromSet=${fromSet} onStart=${start}
+    onBack=${() => { if (fromSet) { setScreen("bridge"); return; } setPicks(picks.slice(0, 2)); setScreen("select"); }} />`;
+  else if (screen === "bridge") body = html`<${BridgeScreen} tracks=${tracks} onError=${setErr} onTracksChanged=${reload}
+    onBack=${() => setScreen(bridgeBack === "connect" && picks.length < 2 ? "select" : bridgeBack)}
+    onUseSet=${(list) => { setPicks(list); setStyles(list.slice(1).map(() => "auto")); setFromSet(true); setScreen("connect"); }} />`;
   else if (screen === "check") body = html`<${CheckScreen} onError=${setErr} onSaved=${reload} initial=${checkInit}
     onBack=${() => setScreen(backTo === "play" || backTo === "loading" || backTo === "check" ? "connect" : backTo)} />`;
   else if (screen === "play" && player) body = html`<${PlayScreen} tracks=${tracks} plan=${plan} player=${player} meta=${meta} onError=${setErr}

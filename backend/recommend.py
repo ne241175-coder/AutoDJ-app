@@ -368,8 +368,8 @@ def recommend_next(after, exclude=(), limit=NEXT_LIMIT, weights=None, answers=No
     routes = route_successors(a.title)       # 人が決めたルートの次の曲は、いつも一番上に出す
     # ジャンル横断: ジャンルが違ってノリ（打撃の型）が近い曲には理由を出す（backend/bridges.py）
     from . import bridges as br
-    gmap = br.genres_by_title()
-    ga_ = gmap.get(a.title) or set()
+    tg = br.track_genres()
+    ga_ = tg.get(a.track_id, {}).get("genres") or set()
     a_an = load_analysis(a.track_id) or {}
     a_groove = (a_an.get("tempo") or {}).get("groove")
     t0 = time.time()
@@ -384,7 +384,7 @@ def recommend_next(after, exclude=(), limit=NEXT_LIMIT, weights=None, answers=No
         f = best.features
         why = [_bpm_why(a.bpm, b.bpm) + ("（近い）" if f["tempo"] >= 0.99 else ""),
                f"Key {a.camelot}→{b.camelot}" + ("（相性◎）" if f["key"] >= 0.99 else "（相性○）" if f["key"] >= 0.8 else "")]
-        gb_ = gmap.get(b.title) or set()
+        gb_ = tg.get(bid, {}).get("genres") or set()
         bridge = False
         if ga_ and gb_ and not gb_ <= ga_:
             gs = br.groove_sim(a_groove, ((load_analysis(bid) or {}).get("tempo") or {}).get("groove"))

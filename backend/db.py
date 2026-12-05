@@ -29,6 +29,22 @@ CREATE TABLE IF NOT EXISTS tracks(
 );
 -- 画面（☰ → 曲を追加 / ルートを追加）で足した「1曲目 → 2曲目 → 3曲目」の流れ。
 -- スプレッドシートの「曲リスト」のルートと合わせて曲選びに出す（シートは書き換えない）
+CREATE TABLE IF NOT EXISTS bridges(      -- ジャンルをまたぐ橋（仕様書 7A 章）。試聴して良かった2曲の組
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  from_id INTEGER NOT NULL,
+  to_id INTEGER NOT NULL,
+  from_title TEXT,
+  to_title TEXT,
+  out_sec REAL,                         -- 出る曲のどこで抜けるか（無ければ自動）
+  in_sec REAL,                          -- 入る曲のどこから入るか
+  kinds TEXT NOT NULL DEFAULT '',       -- 共通点（カンマ区切り）: テンポ・キー・ノリ
+  rating INTEGER,                       -- 1〜5
+  memo TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'manual',-- auto（候補から登録）/ manual（自分で2曲を選んだ）
+  features TEXT,                        -- 登録したときの手がかり（学習用）{"tempo","key","groove"}
+  created_at TEXT NOT NULL,
+  UNIQUE(from_id, to_id)
+);
 CREATE TABLE IF NOT EXISTS routes(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   root TEXT NOT NULL,

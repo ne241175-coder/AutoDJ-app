@@ -45,6 +45,10 @@ API（UI を差し替えてもこのまま使える）
   POST /api/survey              {"answers": {"tempo": "fast", "mood": "any", ...}} → 最初の曲の候補 3〜5曲（roots）
   GET  /api/next?after=ID&exclude=ID,ID  直前の曲からつながりやすい順の、次の曲のおすすめ（全曲から）
   GET  /api/bridges?from=ID     別のジャンルの曲へのブリッジ候補（テンポ・キー・ノリ（16分音符の打撃の型）の近さ）
+  GET  /api/bridges/list        登録した橋・評価から学んだ重み・ジャンルごとの曲数
+  POST /api/bridges             橋として登録 {from, to, out?, in?, rating?, memo?}   DELETE /api/bridges/ID
+  POST /api/tracks/ID/genres    画面でジャンルを付ける {genres}
+  POST /api/set                 ジャンルをまたぐセットの曲順 {blocks: [{genre, n}], start?}
 """
 import json
 import re
@@ -124,6 +128,8 @@ def classic():
 def tracks():
     con = connect()
     structure, _ = _sheet()
+    from .bridges import track_genres
+    tgen = track_genres(con)
     try:    # 体感 BPM（速い曲を半分で拾っているもの。アンケートと同じ値）
         from . import recommend
         feel = {p["id"]: round(p["bpm"]) for p in recommend.library(con)[1] if p.get("bpm_doubled")}
@@ -132,7 +138,9 @@ def tracks():
     out = []
     for r in con.execute("""SELECT t.*, s.name AS set_name FROM tracks t
                             LEFT JOIN sets s ON t.set_id = s.id ORDER BY t.id"""):
+        g = tgen.get(r["id"], {})
         out.append({"id": r["id"], "title": r["title"], "genre": r["genre"], "set": r["set_name"],
+                    "genres": sorted(g.get("genres", ())), "genres_from": g.get("from"),
                     "bpm": r["bpm"], "feel_bpm": feel.get(r["id"]), "key": r["key_name"], "camelot": r["camelot"],
                     "duration": r["duration"], "analyzed": r["analyzed_at"] is not None,
                     "has_sheet_structure": r["title"] in structure,
@@ -442,14 +450,76 @@ def check_tempo_delete(tid):
     return jsonify({"ok": ok, "reanalyzing": ok})
 
 
+def _err(e):
+    return e.args[0] if e.args else str(e)
+
+
 @app.get("/api/bridges")
 def bridges_api():
-    """?from=ID → 別のジャンルの曲へのブリッジ候補（テンポ・キー・ノリの近さ）。&limit=10"""
+    """?from=ID → 別のジャンルの曲へのブリッジ候補（登録した橋が先。テンポ・キー・ノリの近さ）。&limit=10 &to_genre=Rock &all=1（同じジャンルの曲も）"""
     from .bridges import bridges
     try:
-        return jsonify(bridges(int(request.args["from"]), limit=int(request.args.get("limit", 10))))
+        return jsonify(bridges(int(request.args["from"]), limit=int(request.args.get("limit", 10)),
+                               to_genre=request.args.get("to_genre") or None,
+                               same_genre=request.args.get("all") == "1"))
     except (KeyError, ValueError) as e:
-        return jsonify({"error": f"ブリッジ候補を出せません: {e.args[0] if e.args else e}"}), 400
+        return jsonify({"error": f"ブリッジ候補を出せません: {_err(e)}"}), 400
+
+
+@app.get("/api/bridges/list")
+def bridges_list():
+    """登録した橋の一覧と、評価から学んだ重み・ジャンルごとの曲数"""
+    from . import bridges as br
+    con = connect()
+    return jsonify({"bridges": br.list_bridges(con), "model": br.model(con),
+                    "genres": [{"genre": g, "n": n} for g, n in br.genre_counts(con)]})
+
+
+@app.post("/api/bridges")
+def bridges_register():
+    """{from, to, out?, in?, rating?(1〜5), memo?, source?} → 橋として登録（同じ組は上書き）"""
+    from . import bridges as br
+    b = request.get_json(force=True) or {}
+    try:
+        r = br.register(b["from"], b["to"], out_sec=b.get("out"), in_sec=b.get("in"), rating=b.get("rating"),
+                        memo=str(b.get("memo") or "")[:500], source=b.get("source", "manual"))
+    except (KeyError, ValueError, TypeError) as e:
+        return jsonify({"error": f"登録できません: {_err(e)}"}), 400
+    return jsonify({"bridge": r, "model": br.model()})
+
+
+@app.delete("/api/bridges/<int:bid>")
+def bridges_delete(bid):
+    from . import bridges as br
+    try:
+        br.delete(bid)
+    except KeyError as e:
+        return jsonify({"error": _err(e)}), 404
+    return jsonify({"ok": True, "model": br.model()})
+
+
+@app.post("/api/tracks/<int:tid>/genres")
+def set_track_genres(tid):
+    """{genres: ["Rock", ...] | "Rock, Funk"} → 画面で付けたジャンル（空でシート・取り込み時のジャンルに戻す）"""
+    from . import bridges as br
+    try:
+        g = br.set_genres(tid, (request.get_json(force=True) or {}).get("genres"))
+    except KeyError as e:
+        return jsonify({"error": _err(e)}), 404
+    except ValueError as e:
+        return jsonify({"error": _err(e)}), 400
+    return jsonify({"id": tid, "genres": sorted(g["genres"]), "genres_from": g["from"]})
+
+
+@app.post("/api/set")
+def build_set_api():
+    """{blocks: [{genre, n}, ...], start?: ID} → 「ジャンルAのブロック → 橋 → ジャンルBのブロック」の曲順"""
+    from .bridges import build_set
+    b = request.get_json(force=True) or {}
+    try:
+        return jsonify(build_set(b.get("blocks") or [], start=b.get("start")))
+    except (KeyError, ValueError, TypeError) as e:
+        return jsonify({"error": _err(e)}), 400
 
 
 @app.get("/api/learn/history")
