@@ -149,8 +149,12 @@ function draw() {
   const P = { m, hue: hueNow, k, bass, treble, beat: 1 - m.beatPhase, hit: beatHit, energy: smooth.energy,
               perc: smooth.perc, low: smooth.low, vocal: smooth.vocal, bands: smooth.bands, eq: S.eq, d: main.d };
   // 背景（残像を残しながら消す）。勢いのある所ほど残像を短く
+  // DJ の操作も映す: エコー中は残像を長く、ループ中は拍ごとにチラつかせる
   noStroke();
-  fill(P.hue, 60, 6, scene === "ridges" ? 0.55 : 0.18 + 0.2 * P.energy);
+  let fade = scene === "ridges" ? 0.55 : 0.18 + 0.2 * P.energy;
+  if (S.echo) fade *= 0.35;
+  if (S.loop && P.hit > 0.8) fade = 0.9;
+  fill(P.hue, 60, 6, fade);
   rect(0, 0, width, height);
   if (scene === "ambient") sceneAmbient(P);
   else if (scene === "ridges") sceneRidges(P);
@@ -159,6 +163,10 @@ function draw() {
   else sceneLattice(P);
   drawRings(P);
   if (secFlash > 0.02 || trackFlash > 0.02) { fill(P.hue, 20, 100, Math.max(secFlash * 0.25, trackFlash * 0.5)); rect(0, 0, width, height); }
+  // フィルター: こもらせる（左）と暗く色が沈み、うすくする（右）と白く飛ぶ
+  const fl = (S.eq && S.eq.filter) || 0;
+  if (fl < -0.03) { fill(P.hue, 80, 3, Math.min(0.7, -fl * 0.8)); rect(0, 0, width, height); }
+  if (fl > 0.03) { fill(0, 0, 100, Math.min(0.35, fl * 0.4)); rect(0, 0, width, height); }
   if (S.eq && S.eq.kill && S.eq.kill.low) { fill(0, 0, 0, 0.25); rect(0, height * 0.75, width, height * 0.25); }
   if (showText) overlay(P, main, layers);
 }

@@ -1030,7 +1030,7 @@ function useVjBroadcast(player, plan) {
     ch.postMessage({ type: "state", playing: player.playing, now, total: L.total, index, layers, bands,
       nextIn: nextT != null ? nextT - now : null, next: nx ? { track_id: nx.track_id, title: nx.title } : null,
       style: plan.transitions[index] ? plan.transitions[index].style || "auto" : null,
-      loop: player.loop ? { beats: player.loop.beats } : null, eq: eqGet(),
+      loop: player.loop ? { beats: player.loop.beats } : null, eq: eqGet(), echo: echoGet().on,
       rates: plan.items.map((x) => x.rate || 1) });
   }, true);
 }
