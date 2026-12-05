@@ -136,7 +136,7 @@ def _apple(tid, country):
     return {"service": "apple", "id": tid, "title": r.get("trackName") or "", "artist": r.get("artistName") or "",
             "duration": round(r["trackTimeMillis"] / 1000, 1) if r.get("trackTimeMillis") else None,
             "artwork": re.sub(r"/\d+x\d+bb\.", "/600x600bb.", art) or None,
-            "url": r.get("trackViewUrl") or ""}
+            "url": r.get("trackViewUrl") or "", "genre": r.get("primaryGenreName") or ""}
 
 
 def track_info(url):

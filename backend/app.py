@@ -511,6 +511,23 @@ def set_track_genres(tid):
     return jsonify({"id": tid, "genres": sorted(g["genres"]), "genres_from": g["from"]})
 
 
+@app.get("/api/genre_suggest")
+def genre_suggest_free():
+    """?artist=&tag= → まだ追加していない曲のジャンルのおすすめ（曲の情報・同じアーティスト・よく使うジャンル）"""
+    from .genreguess import suggest
+    return jsonify(suggest(tag=request.args.get("tag") or None, artist=request.args.get("artist") or None))
+
+
+@app.get("/api/tracks/<int:tid>/genre_suggest")
+def genre_suggest_api(tid):
+    """この曲のジャンルのおすすめ（曲の情報 → 同じアーティスト → よく使う × 音の似ている曲）"""
+    from .genreguess import suggest
+    try:
+        return jsonify(suggest(tid))
+    except (KeyError, ValueError) as e:
+        return jsonify({"error": _err(e)}), 400
+
+
 @app.post("/api/set")
 def build_set_api():
     """{blocks: [{genre, n}, ...], start?: ID} → 「ジャンルAのブロック → 橋 → ジャンルBのブロック」の曲順"""
@@ -625,9 +642,12 @@ def add_guess():
         return jsonify({"error": str(e)}), 400
     try:
         title, artist = addsong.guess_from_file(p, name)
+        tag = addsong.genre_tag(p)
     finally:
         p.unlink(missing_ok=True)
-    return jsonify({"title": title, "artist": artist})
+    from .genreguess import suggest
+    return jsonify({"title": title, "artist": artist, "genre_tag": tag,
+                    "genre_suggest": suggest(tag=tag, artist=artist)["items"][:5]})
 
 
 @app.post("/api/add/file")
@@ -642,8 +662,10 @@ def add_file():
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     try:
+        genres = request.form.get("genres") or ""
+        genres = json.loads(genres) if genres.startswith("[") else genres
         job = addsong.submit_file(p, request.form.get("title"), request.form.get("artist"), route,
-                                  filename=name, keep=False)
+                                  filename=name, keep=False, genres=genres)
     except ValueError as e:
         p.unlink(missing_ok=True)
         return jsonify({"error": str(e)}), 400
@@ -668,7 +690,7 @@ def add_song():
     from . import addsong
     b = request.get_json(force=True) or {}
     try:
-        job = addsong.submit(b.get("url") or "", b.get("title"), b.get("artist"), b.get("route"))
+        job = addsong.submit(b.get("url") or "", b.get("title"), b.get("artist"), b.get("route"), genres=b.get("genres"))
     except PermissionError as e:
         return jsonify({"error": str(e), "link_disabled": True}), 403
     except ValueError as e:

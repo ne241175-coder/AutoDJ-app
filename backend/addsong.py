@@ -161,12 +161,14 @@ def lookup(url):
             raise RuntimeError(f"動画の情報を取れませんでした: {_first_line(e)}") from e
         title, artist = guess_title(info)
     row = connect().execute("SELECT id, title FROM tracks WHERE source_id=?", (f"yt:{vid}",)).fetchone()
-    return {"video_id": vid, "video_title": info.get("title") or "", "channel": info.get("channel") or info.get("uploader") or "",
+    from .genreguess import suggest
+    return {"genre_suggest": suggest(tag=(song or {}).get("genre"), artist=artist)["items"][:5],
+            "video_id": vid, "video_title": info.get("title") or "", "channel": info.get("channel") or info.get("uploader") or "",
             "duration": info.get("duration"), "thumbnail": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
             "title": title, "artist": artist,
             "source": {"service": song["service"], "name": musiclink.SERVICE_JA[song["service"]], "url": song["url"],
                        "title": song["title"], "artist": song["artist"], "duration": song["duration"],
-                       "artwork": song["artwork"]} if song else None,
+                       "artwork": song["artwork"], "genre": song.get("genre") or ""} if song else None,
             "existing": {"id": row["id"], "title": row["title"]} if row else None}
 
 
@@ -182,8 +184,11 @@ def _first_line(e):
 
 
 def _public(j):
-    return {k: j[k] for k in ("id", "video_id", "title", "artist", "route", "stage", "progress", "message",
-                              "track_id", "error", "created", "finished")}
+    out = {k: j[k] for k in ("id", "video_id", "title", "artist", "route", "stage", "progress", "message",
+                             "track_id", "error", "created", "finished")}
+    out["genres"] = j.get("genres") or []
+    out["genre_suggest"] = j.get("genre_suggest") or []
+    return out
 
 
 def jobs():
@@ -228,7 +233,7 @@ def _enqueue(fields, run_now, same=None):
     return _public(job)
 
 
-def submit(url, title, artist=None, route=None, run_now=False):
+def submit(url, title, artist=None, route=None, run_now=False, genres=None):
     """リンクから足す仕事を受け付ける。run_now=True ならその場で最後まで実行する（コマンドやテスト用）
     url は YouTube の URL・動画ID、または Spotify / Apple Music の曲のリンク"""
     settings.require_link_import()
@@ -238,6 +243,7 @@ def submit(url, title, artist=None, route=None, run_now=False):
         raise ValueError(str(e)) from e
     title, route = _check(title, route)
     return _enqueue({"video_id": vid, "title": title, "artist": (artist or "").strip() or None, "route": route,
+                     "genres": _genres(genres), "tag_genre": (song or {}).get("genre") or "",
                      "artwork": song["artwork"] if song else None}, run_now, same=lambda j: j["video_id"] == vid)
 
 
@@ -276,7 +282,21 @@ def _ffprobe(path):
     tags = {k.lower(): v for k, v in (fmt.get("tags") or {}).items()}
     dur = fmt.get("duration")
     return {"title": (tags.get("title") or "").strip(), "artist": (tags.get("artist") or tags.get("album_artist") or "").strip(),
-            "duration": float(dur) if dur else None}
+            "genre": (tags.get("genre") or "").strip(), "duration": float(dur) if dur else None}
+
+
+def genre_tag(path):
+    """ファイルに埋め込まれたジャンル（無ければ ""）"""
+    return _ffprobe(path).get("genre") or ""
+
+
+def _genres(genres):
+    """画面・コマンドから来たジャンル（リスト or "Rock, Funk"）→ リスト"""
+    from .bridges import split_genres
+    gs = split_genres(genres)
+    if any(len(g) > 30 for g in gs):
+        raise ValueError("ジャンル名が長すぎます（30 文字まで）")
+    return gs[:5]
 
 
 def guess_from_file(path, filename=None):
@@ -300,7 +320,7 @@ def file_hash(path):
     return h.hexdigest()[:16]
 
 
-def submit_file(path, title=None, artist=None, route=None, run_now=False, filename=None, keep=True):
+def submit_file(path, title=None, artist=None, route=None, run_now=False, filename=None, keep=True, genres=None):
     """手元の音源ファイルを足す仕事を受け付ける。keep=False なら、取り込んだあと元のファイルを消す（画面から受け取った一時ファイル）"""
     from pathlib import Path
     path = Path(path)
@@ -314,8 +334,8 @@ def submit_file(path, title=None, artist=None, route=None, run_now=False, filena
         artist = artist or guessed
     title, route = _check(title, route)
     sid = f"file:{file_hash(path)}"
-    return _enqueue({"source_id": sid, "file": str(path), "filename": name, "keep_file": keep,
-                     "title": title, "artist": (artist or "").strip() or None, "route": route},
+    return _enqueue({"source_id": sid, "file": str(path), "filename": name, "keep_file": keep, "tag_genre": genre_tag(path),
+                     "title": title, "artist": (artist or "").strip() or None, "route": route, "genres": _genres(genres)},
                     run_now, same=lambda j: j.get("source_id") == sid)
 
 
@@ -429,7 +449,8 @@ def run(job):
         if job.get("link") and not job["video_id"]:      # まとめて追加した曲: ここで YouTube の同じ音源を探す
             _set(job, stage="search", progress=0.0, message="YouTube で同じ音源を探しています")
             r = _resolve_link(job["link"])
-            _set(job, video_id=r["video"]["id"], artwork=job.get("artwork") or r["song"]["artwork"])
+            _set(job, video_id=r["video"]["id"], artwork=job.get("artwork") or r["song"]["artwork"],
+                 tag_genre=r["song"].get("genre") or "")
         vid = job["video_id"]
         sid = f"yt:{vid}"
         if job.get("file"):
@@ -476,7 +497,9 @@ def _finish(job, con, path, sid, info, row, url):
         set_id = get_or_create_set(con, SET_NAME)
         old_title = row["title"] if row else None
         tid, _ = _register(con, title=title, artist=job["artist"], url=url,
-                           source_id=sid, path=path, genres=["J-pop"], set_id=set_id,
+                           # ジャンルは画面で選んだもの（下で付ける）。勝手には付けない。取り込み済みの曲は元のまま
+                           source_id=sid, path=path, genres=[g for g in (row["genre"] if row else "").split(",") if g],
+                           set_id=set_id,
                            duration=info.get("duration") or (row["duration"] if row else None))
         con.execute("UPDATE tracks SET title=?, artist=COALESCE(?, artist), file_path=? WHERE id=?",
                     (title, job["artist"], str(path), tid))
@@ -488,6 +511,9 @@ def _finish(job, con, path, sid, info, row, url):
             except OSError:
                 pass                           # 記録できなくても曲は使える
         _set(job, track_id=tid)
+        if job.get("genres"):
+            from .bridges import set_genres
+            set_genres(tid, job["genres"], con)
         if job.get("artwork"):
             try:
                 save_jacket(title, job["artwork"])
@@ -505,6 +531,15 @@ def _finish(job, con, path, sid, info, row, url):
         msg = f"追加しました（{res['tempo']['bpm']} BPM / {res['key']['name']}・解析 {time.time() - t0:.0f}秒）"
         if replaced:
             msg += "。前の音源と置き換えました"
+        # ジャンルが無ければ、おすすめを出しておく（画面で押すと付く）
+        from .bridges import track_genres
+        if not track_genres(con).get(tid, {}).get("genres"):
+            try:
+                from .genreguess import suggest
+                _set(job, genre_suggest=suggest(tid, con, tag=job.get("tag_genre"), artist=job["artist"])["items"][:5])
+                msg += "。ジャンルはまだ付いていません"
+            except Exception:
+                pass                           # おすすめが出せなくても曲は使える
         _set(job, stage="done", progress=1.0, message=msg, finished=time.time())
     except Exception as e:                      # 画面に理由を出す
         _set(job, stage="error", error=_first_line(e), message="失敗しました", finished=time.time())

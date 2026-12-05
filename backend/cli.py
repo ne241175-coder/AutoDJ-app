@@ -11,7 +11,8 @@
   python -m backend.cli genres                                       使えるジャンル
   python -m backend.cli feedback                                     集まった評価と、いまの重み
   python -m backend.cli learn-links [--memos] [--reset]              評価から、つなぎ目の点数の重みを学習
-  python -m backend.cli add-song ファイル|URL [--title 曲名] [--route A B C]   曲を1曲追加して解析（画面の「曲を追加」と同じ。
+  python -m backend.cli genre ID ['Rock, Funk']                      ジャンルのおすすめを見る・付ける（--evaluate で答え合わせ）
+  python -m backend.cli add-song ファイル|URL [--title 曲名] [-g ジャンル] [--route A B C]   曲を1曲追加して解析（画面の「曲を追加」と同じ。
                                                                      URL は設定でリンクからの追加を有効にしたときだけ）
   python -m backend.cli import-from ~/dev/AutoDJ [--dry-run]                以前の AutoDJ のデータと設定を引き継ぐ
   python -m backend.cli routes [--delete ID]                         画面で足したルートの一覧・削除
@@ -170,15 +171,39 @@ def cmd_sheet_pick(a):
     print(f"「{a.song}」→ 動画 {vid} を手動指定しました。sheet-fetch --only \"{a.song}\" でダウンロードできます")
 
 
+def _print_genre_suggest(j):
+    if j.get("genre_suggest"):
+        print("  ジャンルのおすすめ: " + " / ".join(f"{x['genre']}（{x['why']}）" for x in j["genre_suggest"][:4]))
+        print(f"  付けるとき: python -m backend.cli genre {j['track_id']} 'ジャンル'")
+
+
+def cmd_genre(a):
+    from . import bridges
+    from .genreguess import evaluate, suggest
+    con = connect()
+    if a.evaluate:
+        r = evaluate(con)
+        print(f"答え合わせ（{r['n']} 曲）: おすすめ 平均逆順位 {r['mrr']}・上位3つに正解 {r['top3']}曲 ／ "
+              f"よく使う順だけ {r['baseline_mrr']}・{r['baseline_top3']}曲")
+        return
+    if a.genres is not None:
+        g = bridges.set_genres(a.id, a.genres, con)
+        print(f"ジャンル: {'・'.join(sorted(g['genres'])) or '（なし）'}")
+        return
+    for x in suggest(a.id, con)["items"]:
+        print(f"  {x['genre']:<12} {x['why']}{'（' + '・'.join(x['examples']) + '）' if x['examples'] else ''}")
+
+
 def cmd_add_song(a):
     from pathlib import Path
     from . import addsong
     title, artist = a.title, a.artist
     if Path(a.url).expanduser().is_file():          # 手元のファイル
-        j = addsong.submit_file(Path(a.url).expanduser(), title, artist, a.route, run_now=True)
+        j = addsong.submit_file(Path(a.url).expanduser(), title, artist, a.route, run_now=True, genres=a.genre)
         if j["stage"] == "error":
             raise RuntimeError(j["error"])
         print(f"[{j['track_id']}] {j['title']}: {j['message']}")
+        _print_genre_suggest(j)
         return
     if not title:
         info = addsong.lookup(a.url)
@@ -187,10 +212,11 @@ def cmd_add_song(a):
             src = info["source"]
             print(f"{src['name']}: {src['artist']} - {src['title']}（{src['duration'] or '?'}秒）")
         print(f"動画: {info['video_title']}（{info['channel']}・{info['duration'] or '?'}秒）→ 曲名「{title}」")
-    j = addsong.submit(a.url, title, artist, a.route, run_now=True)
+    j = addsong.submit(a.url, title, artist, a.route, run_now=True, genres=a.genre)
     if j["stage"] == "error":
         raise RuntimeError(j["error"])
     print(f"[{j['track_id']}] {title}: {j['message']}")
+    _print_genre_suggest(j)
 
 
 def cmd_import_from(a):
@@ -383,7 +409,14 @@ def main(argv=None):
     s.add_argument("--title", help="曲名（省略すると動画の題名から推測）")
     s.add_argument("--artist")
     s.add_argument("--route", nargs=3, metavar=("1曲目", "2曲目", "3曲目"), help="曲選びに出すルート（この曲を含める）")
+    s.add_argument("-g", "--genre", help="ジャンル（自由に書ける。複数は 'Rock, Funk'。省略するとおすすめを表示）")
     s.set_defaults(fn=cmd_add_song)
+
+    s = sub.add_parser("genre", help="曲のジャンルのおすすめを見る・ジャンルを付ける")
+    s.add_argument("id", type=int, nargs="?", default=0)
+    s.add_argument("genres", nargs="?", help="付けるジャンル（'Rock, Funk'。'' で元に戻す）。省略するとおすすめを表示")
+    s.add_argument("--evaluate", action="store_true", help="おすすめの答え合わせ（1曲ずつ隠して当てる）")
+    s.set_defaults(fn=cmd_genre)
 
     s = sub.add_parser("import-from", help="別の AutoDJ（以前の版など）のデータと設定を引き継ぐ")
     s.add_argument("src", help="引き継ぎ元の AutoDJ のフォルダ（例: ~/dev/AutoDJ）")

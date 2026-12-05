@@ -561,6 +561,26 @@ input[type=text] { cursor: text; }
 .bx-rs .dim { color: #333; }
 .bx-rk { display: flex; gap: 4px; }
 .bx-rm { flex: 1; color: #ffe27a; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- ジャンルを選ぶ */
+.gp { display: flex; flex-direction: column; gap: 6px; }
+.gp-sel { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.gp .bx-g, .fld .gp span.bx-g { color: #000 !important; font-weight: 800; }
+.gp-on { display: inline-flex; align-items: center; gap: 2px; font-size: 13px; padding: 2px 4px 2px 10px; }
+.gp-on button { color: #000; font-weight: 800; padding: 0 4px; }
+.gp-sug { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.gp-h { color: var(--muted); font-size: 11px; font-weight: 700; }
+.gp-s { display: flex; flex-direction: column; align-items: flex-start; border: 1px dashed #555; border-radius: 10px; padding: 3px 9px; text-align: left; }
+.gp-s:hover { border-color: var(--ring); background: #141200; }
+.gp-s b { font-size: 13px; font-weight: 800; }
+.gp-s em { font-style: normal; font-size: 10.5px; color: #999; max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bx-ge.edit { display: flex; flex-direction: column; align-items: stretch; gap: 6px; width: 100%; cursor: default; }
+.gp-btns { display: flex; gap: 6px; }
+.gask { position: absolute; right: 28px; bottom: 28px; width: 440px; z-index: 40; background: #0d0d0d; border: 2px solid var(--ring);
+  border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 10px 40px #000c; }
+.gask-h { font-weight: 800; font-size: 16px; }
+.gask-h em { font-style: normal; color: var(--muted); font-size: 12px; margin-left: 8px; font-weight: 600; }
+.gask-b { display: flex; justify-content: flex-end; gap: 8px; }
 </style>
 </head>
 <body>

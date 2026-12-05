@@ -1129,6 +1129,9 @@ function AddDialog({ init, tracks, routes, onClose, onAdded, onRoutes }) {
   const [title, setTitle] = useState(init.title || "");
   const titleEdited = useRef(!!init.title);
   const [artist, setArtist] = useState("");
+  const [genres, setGenres] = useState([]);
+  const [gtag, setGtag] = useState("");              // ファイル・Apple Music に書かれたジャンル
+  const [gsug, setGsug] = useState({ items: [], known: [] });
   const [useRoute, setUseRoute] = useState(init.useRoute !== false);
   const [chain, setChain] = useState(init.chain || ["", "", ""]);
   const [busy, setBusy] = useState(false);
@@ -1160,9 +1163,22 @@ function AddDialog({ init, tracks, routes, onClose, onAdded, onRoutes }) {
         setLook({ busy: false, err: null });
         if (!titleEdited.current) setTitle(j.title || "");
         setArtist((a) => a || j.artist || "");
+        setGtag(j.genre_tag || "");
       })
       .catch((e) => setLook({ busy: false, err: e.message }));
   };
+
+  // ジャンルのおすすめ（曲の情報・同じアーティスト・よく使うジャンル）。アーティストを書き換えたら出し直す
+  useEffect(() => {
+    if (!isSong) return;
+    const t = setTimeout(() => api(`/api/genre_suggest?artist=${encodeURIComponent(artist.trim())}&tag=${encodeURIComponent(gtag)}`)
+      .then((r) => {
+        setGsug(r);
+        // 曲の情報か同じアーティストの曲にジャンルがあれば、最初から入れておく（外せる）
+        setGenres((g) => (g.length ? g : r.items.filter((x) => x.from === "tag" || x.from === "artist").slice(0, 2).map((x) => x.genre)));
+      }).catch(() => {}), 300);
+    return () => clearTimeout(t);
+  }, [artist, gtag, isSong]);
 
   // URL を貼ったら動画を調べる（題名・長さ・すでに入っているか）
   useEffect(() => {
@@ -1179,6 +1195,7 @@ function AddDialog({ init, tracks, routes, onClose, onAdded, onRoutes }) {
       .then((j) => {
         if (!alive) return;
         setInfo(j);
+        setGtag(j.source && j.source.genre ? j.source.genre : "");
         setLook({ busy: false, err: null });
         if (j.collection) { setPicked(new Set(j.tracks.map((t, i) => (t.existing ? -1 : i)).filter((i) => i >= 0))); return; }
         if (!titleEdited.current) setTitle(j.existing ? j.existing.title : j.title);
@@ -1237,6 +1254,7 @@ function AddDialog({ init, tracks, routes, onClose, onAdded, onRoutes }) {
         fd.append("file", file);
         fd.append("title", name);
         fd.append("artist", artist.trim());
+        fd.append("genres", JSON.stringify(genres));
         if (useRoute) fd.append("route", JSON.stringify(resolved));
         const job = await api("/api/add/file", { method: "POST", body: fd });
         onAdded(job);
@@ -1245,7 +1263,7 @@ function AddDialog({ init, tracks, routes, onClose, onAdded, onRoutes }) {
         const r = await post("/api/add/batch", { tracks });
         onAdded(r.jobs);
       } else if (isSong) {
-        const job = await post("/api/add", { url: url.trim(), title: name, artist: artist.trim() || null, route: useRoute ? resolved : null });
+        const job = await post("/api/add", { url: url.trim(), title: name, artist: artist.trim() || null, route: useRoute ? resolved : null, genres });
         onAdded(job);
       } else {
         await post("/api/routes", { chain: resolved });
@@ -1325,6 +1343,8 @@ function AddDialog({ init, tracks, routes, onClose, onAdded, onRoutes }) {
           <label class="fld"><span>アーティスト</span>
             <input type="text" value=${artist} onInput=${(e) => setArtist(e.target.value)} /></label>
         </div>
+        <div class="fld"><span>ジャンル（任意・複数可。あとで「🌉 ジャンルをまたぐ」の ✎ でも直せます）</span>
+          <${GenrePicker} value=${genres} onChange=${setGenres} suggest=${gsug.items} known=${gsug.known} /></div>
         ${notes.map((n, i) => html`<div key=${i} class="note">※ ${n}</div>`)}
         <label class="chk"><input type="checkbox" checked=${useRoute} onChange=${(e) => setUseRoute(e.target.checked)} />
           曲選びのルートに入れる</label>`}
@@ -1852,8 +1872,37 @@ function GenreChips({ genres, small }) {
   return genres.map((g) => html`<i key=${g} class=${`bx-g${small ? " s" : ""}`} style=${{ background: genreColor(g) }}>${g}</i>`);
 }
 
+// ジャンルを選ぶ: 選んだもの（× で外す）・おすすめ（押すと入る。理由つき）・自由に書く
+const SUGGEST_ICON = { tag: "🏷", artist: "👤", sound: "🎧", common: "" };
+function GenrePicker({ value, onChange, suggest = [], known = [], autoFocus, onEnter }) {
+  const [text, setText] = useState("");
+  const add = (g) => { g = (g || "").trim(); if (g && !value.includes(g)) onChange([...value, g]); setText(""); };
+  const rest = suggest.filter((x) => !value.includes(x.genre));
+  return html`<div class="gp" onClick=${(e) => e.stopPropagation()}>
+    <div class="gp-sel">
+      ${value.map((g) => html`<span key=${g} class="bx-g gp-on" style=${{ background: genreColor(g) }}>${g}
+        <button title="外す" onClick=${() => onChange(value.filter((x) => x !== g))}>×</button></span>`)}
+      <input class="bx-gin" autoFocus=${autoFocus} list="gp-known" value=${text} placeholder=${value.length ? "＋ ほかのジャンル" : "ジャンルを書く（例: Rock）"}
+        onInput=${(e) => setText(e.target.value)}
+        onKeyDown=${(e) => { if (e.key === "Enter") { e.preventDefault(); if (text.trim()) add(text); else if (onEnter) onEnter(); } }} />
+      <datalist id="gp-known">${known.map((g) => html`<option key=${g} value=${g} />`)}</datalist>
+    </div>
+    ${rest.length > 0 && html`<div class="gp-sug"><span class="gp-h">おすすめ</span>
+      ${rest.map((x) => html`<button key=${x.genre} class="gp-s" onClick=${() => add(x.genre)}
+          title=${x.examples && x.examples.length ? `${x.why}: ${x.examples.join("・")}` : x.why}>
+        <b style=${{ color: genreColor(x.genre) }}>＋ ${x.genre}</b><em>${SUGGEST_ICON[x.from] || ""} ${x.from === "sound" && x.examples.length ? `音が近い: ${x.examples[0]}` : x.why}</em></button>`)}
+    </div>`}
+  </div>`;
+}
+
 function GenreEdit({ track, known, onSaved, onError }) {
   const [edit, setEdit] = useState(null);
+  const [sug, setSug] = useState([]);
+  const open = (e) => {
+    e.stopPropagation();
+    setEdit([...(track.genres || [])]);
+    api(`/api/tracks/${track.id}/genre_suggest`).then((r) => setSug(r.items)).catch(() => setSug([]));
+  };
   const save = async () => {
     try {
       const r = await post(`/api/tracks/${track.id}/genres`, { genres: edit });
@@ -1862,12 +1911,11 @@ function GenreEdit({ track, known, onSaved, onError }) {
     } catch (e) { onError(e.message); }
   };
   if (edit == null) return html`<span class="bx-ge"><${GenreChips} genres=${track.genres} small />
-    <button class="bx-pen" title="ジャンルを直す" onClick=${(e) => { e.stopPropagation(); setEdit((track.genres || []).join(", ")); }}>✎</button></span>`;
-  return html`<span class="bx-ge" onClick=${(e) => e.stopPropagation()}>
-    <input class="bx-gin" autoFocus list="bx-genres" value=${edit} placeholder="例: Rock, Funk（空で元に戻す）"
-      onInput=${(e) => setEdit(e.target.value)} onKeyDown=${(e) => { if (e.key === "Enter") save(); if (e.key === "Escape") setEdit(null); }} />
-    <datalist id="bx-genres">${known.map((g) => html`<option key=${g} value=${g} />`)}</datalist>
-    <button class="mini strong" onClick=${save}>保存</button><button class="mini" onClick=${() => setEdit(null)}>やめる</button>
+    <button class="bx-pen" title="ジャンルを直す（おすすめも出ます）" onClick=${open}>✎</button></span>`;
+  return html`<span class="bx-ge edit" onClick=${(e) => e.stopPropagation()}>
+    <${GenrePicker} value=${edit} onChange=${setEdit} suggest=${sug} known=${known} autoFocus onEnter=${save} />
+    <span class="gp-btns"><button class="mini strong" onClick=${save}>保存</button><button class="mini" onClick=${() => setEdit(null)}>やめる</button>
+      ${track.genres_from === "screen" && html`<button class="mini" title="シート・取り込み時のジャンルに戻す" onClick=${() => { setEdit([]); }}>空にする</button>`}</span>
   </span>`;
 }
 
@@ -1900,6 +1948,28 @@ function usePairPreview(onError) {
     } catch (e) { setPlaying(null); onError(e.message); }
   };
   return { play, stop, playing, planOf };
+}
+
+// 追加した曲にジャンルが無いとき: おすすめから選んでもらう（何曲かあれば順番に）
+function GenreAsk({ jobs, onDone, onError }) {
+  const j = jobs[0];
+  const [val, setVal] = useState([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setVal([]), [j && j.id]);
+  if (!j) return null;
+  const save = async () => {
+    if (!val.length) return;
+    setBusy(true);
+    try { await post(`/api/tracks/${j.track_id}/genres`, { genres: val }); onDone(j, true); }
+    catch (e) { onError(e.message); }
+    setBusy(false);
+  };
+  return html`<div class="gask" onClick=${(e) => e.stopPropagation()}>
+    <div class="gask-h">「${j.title}」のジャンルは？${jobs.length > 1 ? html`<em>ほか ${jobs.length - 1} 曲</em>` : ""}</div>
+    <${GenrePicker} value=${val} onChange=${setVal} suggest=${j.genre_suggest} onEnter=${save} />
+    <div class="gask-b"><button class="mini" onClick=${() => onDone(j, false)}>あとで</button>
+      <button class="mini strong" disabled=${!val.length || busy} onClick=${save}>${busy ? "…" : "付ける"}</button></div>
+  </div>`;
 }
 
 function BridgeScreen({ tracks, onBack, onError, onTracksChanged, onUseSet, init }) {
@@ -2192,6 +2262,7 @@ function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [jobs, setJobs] = useState([]);          // 追加中・追加した曲（サーバの仕事）
   const [toast, setToast] = useState(null);
+  const [askGenre, setAskGenre] = useState([]);   // 追加したけれどジャンルが無い曲（おすすめから選んでもらう）
   const [backTo, setBackTo] = useState("select");  // 「構成を確かめる」から戻る画面
   const [bridgeBack, setBridgeBack] = useState("select");   // 「ジャンルをまたぐ」から戻る画面
   const [fromSet, setFromSet] = useState(false);   // 繋ぎ方の画面の曲が「セットを組む」から来たか
@@ -2233,6 +2304,8 @@ function App() {
     if (!fresh.length) return;
     fresh.forEach((j) => { seen.current.add(j.id); if (j.track_id != null) waveCache.delete(j.track_id); });
     if (fresh.some((j) => j.stage === "done")) reload();
+    const ask = fresh.filter((j) => j.stage === "done" && j.track_id != null && !(j.genres || []).length && (j.genre_suggest || []).length);
+    if (ask.length) setAskGenre((a) => [...a, ...ask.filter((x) => !a.some((y) => y.id === x.id))]);
     const j = fresh[0];
     setToast(j.stage === "done" ? { ok: true, text: `「${j.title}」を追加しました。曲選びに出ます` }
       : { ok: false, text: `「${j.title}」を追加できませんでした: ${j.error}` });
@@ -2435,6 +2508,8 @@ function App() {
         setToast({ ok: true, text: list.length > 1 ? `${list.length} 曲を順番に追加しています（☰ で進み具合）` : `「${list[0].title}」を追加しています（☰ で進み具合）` }); }}
       onRoutes=${(text) => { reload(); setToast({ ok: true, text }); }} />`}
     ${toast && !menuOpen && html`<div class=${`toast${toast.ok ? "" : " bad"}`}>${toast.text}</div>`}
+    ${askGenre.length > 0 && !dialog && html`<${GenreAsk} jobs=${askGenre} onError=${setErr}
+      onDone=${(j, saved) => { setAskGenre((a) => a.filter((x) => x.id !== j.id)); if (saved) { reload(); setToast({ ok: true, text: `「${j.title}」にジャンルを付けました` }); } }} />`}
     ${err && html`<div class="err">${err}</div>`}
   </div></div>`;
 }
