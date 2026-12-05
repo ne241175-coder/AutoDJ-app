@@ -9,6 +9,14 @@
 
 **曲は入っていません。** 自分の音源ファイル（mp3・m4a・wav・flac など）を読み込んで使います。
 
+| アンケートで最初の曲 | つながりやすい次の曲 |
+|---|---|
+| ![アンケート](docs/images/1-survey.png) | ![次の曲のおすすめ](docs/images/2-next.png) |
+| **つなぎ位置と BPM・キー合わせ** | **再生** |
+| ![繋ぎ方](docs/images/3-transitions.png) | ![再生](docs/images/4-play.png) |
+
+（画面の曲は、説明用に合成した架空の曲です）
+
 ### 同梱の学習済みモデル
 作者たちが 49 曲ぶんの構成を手で付けて学習した重みを同梱しています（重みの数値だけで、曲名や音は入っていません）。
 
@@ -23,11 +31,20 @@
 `_nostem` が付いたものは音源分離（任意）を入れていないとき用です。自分で直した構成や評価で学び直すと、
 `data/model/`・`data/link_model.json` に自分のモデルができ、そちらが優先されます。
 
-## セットアップ（macOS）
+## かんたんな始め方（macOS）
+1. このページの緑の「Code」→「Download ZIP」で取ってきて、展開する（git が使えるなら `git clone` でも可）
+2. フォルダの中の **`起動.command`** をダブルクリック
+   - 初回だけ準備に数分かかります。終わるとブラウザで画面が開きます
+   - 「開発元を確認できない」と出たら、`起動.command` を右クリック →「開く」→「開く」
+   - Python 3.10 以上と ffmpeg が無いと案内が出ます。そのときはターミナルで `brew install python ffmpeg`
+     （Homebrew が無ければ https://brew.sh の 1 行を先に）
+3. 終わるときは、開いたターミナルのウィンドウで Control + C（またはウィンドウを閉じる）
+
+## セットアップ（コマンドで）
 ```bash
 brew install ffmpeg            # mp3 以外のファイルの変換・ジャケットの読み出し・mp3 の書き出しに使う
 git clone <このリポジトリ> AutoDJ && cd AutoDJ
-python3 -m venv .venv && source .venv/bin/activate
+python3 -m venv .venv && source .venv/bin/activate     # Python 3.10 以上（3.12・3.14 で確認済み）
 pip install -r requirements.txt
 python -m pytest -q tests      # 合成した音で動作確認（数分）
 pip install -r requirements-stems.txt   # 任意: 音源分離（歌・ベース・ドラム）。構成解析が細かくなる（Apple の GPU で 1曲約1分）
@@ -62,12 +79,25 @@ Spotify・Apple Music は音を取れないので、リンクから曲名・ア�
 > 日本の法律でも禁止されています。この機能を使う場合は、自分の責任で、私的な利用の範囲にとどめてください。
 > 手元の音源ファイルで使うのが基本です。
 
+**アルバム・プレイリスト**のリンク（Spotify・Apple Music）を貼ると、中の曲の一覧が出ます。選んだ曲を 1 曲ずつ順番に
+YouTube で探して取り込みます（取り込み済みの曲は最初から外してあります）。Spotify のプレイリストは、埋め込みページに出る分
+（長いものは最初の 100 曲ほど）までです。非公開のプレイリストは読めません。
+
 コマンドで使うときは `AUTODJ_LINK_IMPORT=1 python -m backend.cli add-song "https://open.spotify.com/track/…"`。
 
 ### スプレッドシート（任意）
 チームで「曲リスト（ルート曲 → 中間曲 → 曲名）」や「曲の構成（曲名・ラベル・開始）」を Google スプレッドシートに書いている場合、
 そのタブの URL を設定に入れると、数分ごとに取り込んで曲選びと学習に使います（シートは「リンクを知っている全員が閲覧可」に）。
 シートの列の形は下の「スプレッドシート連携」と `tests/fixtures/` の例を見てください。空のままなら使いません。
+
+## 以前の AutoDJ から引き継ぐ
+別のフォルダにある AutoDJ（以前の版など）の曲・解析結果・直した構成・学習したモデル・評価・設定を、そのまま引き継げます。
+元のフォルダは何も変えません。
+```bash
+python -m backend.cli import-from ~/以前の/AutoDJ --dry-run   # 何を写すかだけ見る
+python -m backend.cli import-from ~/以前の/AutoDJ             # 写す（macOS では容量はほとんど増えない）
+```
+設定ファイル（`data/settings.json`）の無い古い版からは、その版の `backend/sheet.py` に書かれたシートの場所を読んで設定にします。
 
 ---
 
