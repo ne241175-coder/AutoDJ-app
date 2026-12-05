@@ -81,6 +81,29 @@ export function echoSet(change) {
   return echoGet();
 }
 
+// 録音: EQ・フィルター・エコー・ループを通したあとの音（聞こえている音）をそのまま録る
+let rec = null;
+export function recStart() {
+  const c = audioContext();
+  if (rec) return;
+  if (!c.recDest) { c.recDest = c.createMediaStreamDestination(); c.flt.lp.connect(c.recDest); }
+  const type = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
+  if (!type) throw new Error("このブラウザは録音に対応していません");
+  const mr = new MediaRecorder(c.recDest.stream, { mimeType: type, audioBitsPerSecond: 256000 });
+  rec = { mr, chunks: [], type, started: Date.now() };
+  mr.ondataavailable = (e) => { if (e.data.size) rec.chunks.push(e.data); };
+  mr.start(1000);
+}
+export function recState() { return rec ? { on: true, sec: (Date.now() - rec.started) / 1000 } : { on: false, sec: 0 }; }
+export function recStop() {
+  return new Promise((resolve) => {
+    if (!rec) return resolve(null);
+    const r = rec;
+    r.mr.onstop = () => { rec = null; resolve({ blob: new Blob(r.chunks, { type: r.type }), ext: r.type.includes("mp4") ? "m4a" : "webm" }); };
+    r.mr.stop();
+  });
+}
+
 export function eqReset() { return eqSet({ low: 0, mid: 0, high: 0, filter: 0, kill: { low: false, mid: false, high: false } }); }
 export async function loadBuffer(id, url) {
   if (BUFFERS.has(id)) return BUFFERS.get(id);

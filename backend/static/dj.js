@@ -2,7 +2,7 @@
 //   ローディング → 最初の曲（画面1）→ 次の曲（画面2）→ 最後の曲 → 繋ぎ方とつなぎ目の解説（画面4）→ 再生（画面5）
 // 3曲のルートはスプレッドシートの「曲リスト」（ルート曲 → 中間曲 → 曲）から作る。
 // ビルド不要: React UMD + htm。API は backend/app.py、再生は engine.js（mp3 は切らずに秒数指定で鳴らす）。
-import { MixPlayer, loadBuffer, audioContext, eqGet, eqSet, eqReset, echoGet, echoSet, EQ_MIN, EQ_MAX } from "./engine.js";
+import { MixPlayer, loadBuffer, audioContext, eqGet, eqSet, eqReset, echoGet, echoSet, recStart, recStop, recState, EQ_MIN, EQ_MAX } from "./engine.js";
 
 const { useState, useEffect, useRef, useMemo, useContext, createContext } = React;
 const html = htm.bind(React.createElement);
@@ -926,7 +926,29 @@ function cuePoints(player, index, detail) {
   });
 }
 
-function DjPanel({ dj, playing, cues, onCue, now }) {
+async function saveRecording(onError) {
+  const r = await recStop();
+  if (!r || !r.blob.size) return;
+  const a = document.createElement("a");
+  const d = new Date(), z = (n) => String(n).padStart(2, "0");
+  a.href = URL.createObjectURL(r.blob);
+  a.download = `AutoDJ-live-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}.${r.ext}`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+function RecButton({ onError }) {
+  const st = recState();
+  const toggle = async () => {
+    if (st.on) await saveRecording(onError);
+    else { try { recStart(); } catch (e) { onError && onError(e.message); } }
+  };
+  useEffect(() => () => { if (recState().on) saveRecording(onError); }, []);   // 画面を出るときは保存する
+  return html`<button class=${`djp-rec${st.on ? " on" : ""}`} onClick=${toggle}
+    title="聞こえている音（EQ・エコー・ループ込み）を録る。もう一度押すと保存">${st.on ? `■ ${fmt(st.sec)}` : "● REC"}</button>`;
+}
+
+function DjPanel({ dj, playing, cues, onCue, now, onError }) {
   const { eq, set, toggleKill, loop, loopTo, loopScale, reset, echo, setEcho } = dj;
   cues = cues.filter((c) => c.ok);                // ミックスで鳴らす範囲の区間だけ
   const curCue = cues.reduce((k, c, i) => (c.mix <= now + 0.05 ? i : k), -1);
@@ -948,7 +970,8 @@ function DjPanel({ dj, playing, cues, onCue, now }) {
           onInput=${(e) => { const v = +e.target.value; set({ filter: Math.abs(v) < 0.04 ? 0 : v }); }}
           onDblClick=${() => set({ filter: 0 })} title="左: 高い音を消す / 右: 低い音を消す（ダブルクリックで戻す）" />
         <div class="djp-fl"><span>こもる</span><span>うすく</span></div>
-        <button class="mini" disabled=${!changed} onClick=${reset} title="EQ とフィルターを戻す（R）">リセット</button>
+        <div class="djp-fxb"><button class="mini" disabled=${!changed} onClick=${reset} title="EQ とフィルターを戻す（R）">リセット</button>
+          <${RecButton} onError=${onError} /></div>
       </div>
     </div>
     <div class="djp-loop">
@@ -1131,7 +1154,7 @@ function PlayScreen({ tracks, plan, player, meta, onBack, onError, onFix }) {
     </div>
     <div class="nowtitle" style=${{ fontSize: fitFont(it.title, 900, 46) }}>${ended ? "おしまい" : it.title}</div>
     <div class="nowsub">${ended ? "ディスクを押すと最初から" : `${fmt(player.locate(now).pos)} / この曲は ${fmt(it.end)} まで`}${dj.loop ? "・🔁 ループ中" : ""}</div>
-    ${djOpen && html`<${DjPanel} dj=${dj} playing=${playing} now=${now} cues=${cues} onCue=${(t) => player.play(t)} />`}
+    ${djOpen && html`<${DjPanel} dj=${dj} playing=${playing} now=${now} cues=${cues} onCue=${(t) => player.play(t)} onError=${onError} />`}
 
     ${nearT && !ended && html`<div class="joinbox" style=${{ borderColor: STYLE[nearT.style || "auto"].color }}>
       <div class="jb-top"><span><span class="badge" style=${{ background: nearT.manual ? "#7be0a4" : "#ffe600" }}>${nearT.manual ? (nearT.kind === "シートのつなぎメモ" ? "人が決めたつなぎ" : "選び直した位置") : nearT.explain && nearT.explain.source === "auto" ? "自動検知" : "シート"}</span>
