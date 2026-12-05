@@ -1,0 +1,39 @@
+{
+ "weights": {
+  "tempo": 0.3,
+  "key": 0.3,
+  "energy": 0.3129,
+  "conf": -0.1215,
+  "out_chorus": 0.1355,
+  "out_outro": -0.0355,
+  "in_chorus": -0.1293,
+  "in_start": 0.06,
+  "in_verse": -0.1269,
+  "later_entry": 0.0689
+ },
+ "default": {
+  "tempo": 0.3,
+  "key": 0.3,
+  "energy": 0.25,
+  "conf": 0.15,
+  "out_chorus": 0.08,
+  "out_outro": 0.02,
+  "in_chorus": 0.06,
+  "in_start": 0.06,
+  "in_verse": 0.03,
+  "later_entry": -0.05
+ },
+ "n_pairs": 22,
+ "n_feedback": 8,
+ "trained_at": "2026-11-25T11:02:41",
+ "accuracy": {
+  "learned": 0.771,
+  "default": 0.344,
+  "groups": 8
+ },
+ "train_agreement": {
+  "learned": 0.802,
+  "default": 0.344
+ },
+ "use": true
+}

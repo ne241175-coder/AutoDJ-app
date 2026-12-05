@@ -1,0 +1,5 @@
+# 任意: 音源分離（歌・ベース・ドラム）で構成解析を細かくする（backend/analysis/stems.py）
+# Apple シリコンの GPU で 4分の曲に約1分。入れなくても動く
+torch>=2.9
+torchaudio>=2.9
+demucs>=4.0
