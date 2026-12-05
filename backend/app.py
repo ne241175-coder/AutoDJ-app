@@ -172,6 +172,51 @@ def track(tid):
     })
 
 
+@app.get("/vj")
+def vj_page():
+    """VJ（DJ の後ろに流す映像）。プロジェクターや2つ目の画面に出す。再生は元の画面と同期する"""
+    return send_file(STATIC / "vj.html")
+
+
+@app.get("/api/tracks/<int:tid>/vj")
+def track_vj(tid):
+    """VJ 用の解析データ（軽くしたもの）: 拍・小節・構成・小節ごとの勢い/打楽器/低音/声/和音・ノリ・キー"""
+    import numpy as np
+    con = connect()
+    r = con.execute("SELECT * FROM tracks WHERE id=?", (tid,)).fetchone()
+    a = load_analysis(tid) if r else None
+    if a is None:
+        abort(404)
+    structure, _ = _sheet()
+    _, sections = _sections(r, a, structure)
+    bd = (a.get("structure") or {}).get("bar_data") or {}
+    n = len(a.get("bars") or [])
+
+    def norm(v):
+        v = np.asarray(v, float)
+        if v.size == 0:
+            return []
+        lo, hi = np.percentile(v, 5), np.percentile(v, 95)
+        return [round(float(x), 3) for x in np.clip((v - lo) / (hi - lo + 1e-9), 0, 1)]
+
+    def per_bar(k):
+        v = bd.get(k)
+        if not v:
+            return []
+        x = np.asarray(v, float)
+        return norm(x.reshape(len(x), -1).mean(axis=1))
+    chroma = [[round(float(c), 2) for c in row] for row in (bd.get("chroma") or [])]
+    return jsonify({
+        "id": tid, "title": r["title"], "artist": r["artist"], "bpm": a["tempo"]["bpm"],
+        "beats": [round(b, 3) for b in a.get("beats") or []], "bars": [round(b, 3) for b in a.get("bars") or []],
+        "sections": sections, "key": {k: a["key"].get(k) for k in ("name", "camelot", "mode", "tonic")},
+        "groove": a["tempo"].get("groove"),
+        "energy": norm((a.get("structure") or {}).get("bar_energy") or [])[:n],
+        "perc": per_bar("perc"), "low": per_bar("low"), "vocal": per_bar("vocal4"), "chroma": chroma,
+        "jacket": f"/api/jacket/{tid}" if (_jacket_file(r["title"]) or _video_id(r)) else None,
+    })
+
+
 @app.get("/api/audio/<int:tid>")
 def audio(tid):
     r = connect().execute("SELECT file_path FROM tracks WHERE id=?", (tid,)).fetchone()

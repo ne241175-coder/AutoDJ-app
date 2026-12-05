@@ -939,6 +939,43 @@ function DjPanel({ dj, playing }) {
   </div>`;
 }
 
+// ---------------------------------------------------------------- VJ 画面へ、再生の様子を送る（/vj。別の窓・別の画面で開く）
+// 30 回/秒: いまの位置（曲ごとの元の秒数と音量）・次の曲・ループ・EQ・音の帯域（32 本）
+const VJ_BANDS = 32;
+function useVjBroadcast(player, plan) {
+  const ch = useMemo(() => ("BroadcastChannel" in window ? new BroadcastChannel("autodj-vj") : null), []);
+  useEffect(() => () => { if (ch) { ch.postMessage({ type: "stop" }); ch.close(); } }, []);
+  const last = useRef(0), buf = useRef(null);
+  useRaf(() => {
+    if (!ch) return;
+    const t = performance.now();
+    if (t - last.current < 30) return;
+    last.current = t;
+    const an = player.analyser;
+    if (!buf.current || buf.current.length !== an.frequencyBinCount) buf.current = new Uint8Array(an.frequencyBinCount);
+    an.getByteFrequencyData(buf.current);
+    const nyq = audioContext().sampleRate / 2, N = buf.current.length, bands = [];
+    for (let i = 0; i < VJ_BANDS; i++) {
+      const f0 = 30 * Math.pow(16000 / 30, i / VJ_BANDS), f1 = 30 * Math.pow(16000 / 30, (i + 1) / VJ_BANDS);
+      const a = Math.floor((f0 / nyq) * N), b = Math.max(a + 1, Math.floor((f1 / nyq) * N));
+      let m = 0;
+      for (let k = a; k < b && k < N; k++) m = Math.max(m, buf.current[k]);
+      bands.push(Math.round((m / 255) * 1000) / 1000);
+    }
+    const now = player.now(), L = player.layout;
+    const layers = L.segments.filter((sg) => now >= sg.mixStart && now <= sg.mixEnd)
+      .map((sg) => ({ track_id: sg.track_id, index: sg.index, pos: sg.toPos(now) * sg.rate, rate: sg.rate, gain: sg.gainAt(now) }));
+    const { index } = player.locate(now);
+    const nextT = L.transitionsMix[index];
+    const nx = plan.items[index + 1];
+    ch.postMessage({ type: "state", playing: player.playing, now, total: L.total, index, layers, bands,
+      nextIn: nextT != null ? nextT - now : null, next: nx ? { track_id: nx.track_id, title: nx.title } : null,
+      style: plan.transitions[index] ? plan.transitions[index].style || "auto" : null,
+      loop: player.loop ? { beats: player.loop.beats } : null, eq: eqGet(),
+      rates: plan.items.map((x) => x.rate || 1) });
+  }, true);
+}
+
 function PlayScreen({ tracks, plan, player, meta, onBack, onError, onFix }) {
   const menu = useMenu();
   const [saveMp3, saving] = useMp3Download(meta && meta.req, onError);
@@ -947,6 +984,7 @@ function PlayScreen({ tracks, plan, player, meta, onBack, onError, onFix }) {
   const [playing, setPlaying] = useState(player.playing);
   useRaf(() => { setNow(player.now()); setPlaying(player.playing); });
   const dj = useDjControls(player);
+  useVjBroadcast(player, plan);
   const [djOpen, setDjOpenS] = useState(() => { try { return localStorage.getItem("autodj.djpanel") !== "0"; } catch (e) { return true; } });
   const setDjOpen = (v) => { setDjOpenS(v); try { localStorage.setItem("autodj.djpanel", v ? "1" : "0"); } catch (e) { /* なし */ } };
   const layout = player.layout;
@@ -1008,6 +1046,7 @@ function PlayScreen({ tracks, plan, player, meta, onBack, onError, onFix }) {
     { head: "DJ" },
     { label: `${djOpen ? "● " : "○ "}DJ パネル（EQ・ループ）`, onClick: () => setDjOpen(!djOpen) },
     { label: "EQ・フィルターを戻す", sub: "R", onClick: dj.reset },
+    { label: "📺 VJ 画面を開く", sub: "別の窓。F で全画面", onClick: () => window.open("/vj", "autodj-vj", "width=1280,height=720") },
     { sep: true },
     { label: "◀ 繋ぎ方へ戻る", sub: "Esc", onClick: onBack },
   ];

@@ -111,3 +111,33 @@ def test_relocate_fixes_moved_paths(tmp_path, monkeypatch):
     rows = {r["title"]: r for r in con.execute("SELECT * FROM tracks")}
     assert rows["a"]["file_path"] == str(audio / "x.mp3") and rows["a"]["analysis_path"] == str(ana / "1.json")
     assert rows["b"]["file_path"] == "/old/missing.mp3"      # 見つからないものはそのまま
+
+
+
+def test_vj_page_and_data(tmp_path, monkeypatch):
+    """VJ 画面と、VJ 用の解析データ（拍・小節・構成・小節ごとの値は 0〜1 にそろえる）"""
+    import backend.app as A
+    from backend import db
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "t.sqlite3")
+    monkeypatch.setattr(A, "_sheet", lambda: ({}, {}))
+    con = db.connect()
+    con.execute("INSERT INTO tracks(id, title, artist, file_path, genre, added_at) VALUES(1,'曲V','歌手V','/x','',?)", (db.now(),))
+    con.commit()
+    n = 8
+    ana = {"duration": 16, "beats": [i * 0.5 for i in range(32)], "bars": [i * 2.0 for i in range(n)],
+           "tempo": {"bpm": 120, "stable": True, "groove": {"low": [0.5] * 16, "full": [0.5] * 16}},
+           "key": {"name": "A minor", "camelot": "8A", "mode": "minor", "tonic": 9},
+           "structure": {"sections": [{"role": "chorus", "start": 0, "end": 16}], "bar_energy": list(range(n)),
+                         "bar_data": {"perc": [[i] for i in range(n)], "low": list(range(n)),
+                                      "vocal4": [[[i] * 3] * 4 for i in range(n)], "chroma": [[0.5] * 12] * n}}}
+    monkeypatch.setattr(A, "load_analysis", lambda tid: ana if tid == 1 else None)
+    c = app.test_client()
+    r = c.get("/vj")
+    assert r.status_code == 200 and b"p5.min.js" in r.data
+    r.close()
+    d = c.get("/api/tracks/1/vj").get_json()
+    assert d["bpm"] == 120 and len(d["bars"]) == n and len(d["beats"]) == 32 and d["key"]["camelot"] == "8A"
+    assert d["sections"][0]["role"] == "chorus"
+    for k in ("energy", "perc", "low", "vocal"):
+        assert len(d[k]) == n and min(d[k]) == 0 and max(d[k]) == 1
+    assert c.get("/api/tracks/2/vj").status_code == 404
