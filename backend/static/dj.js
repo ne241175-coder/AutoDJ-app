@@ -2,7 +2,7 @@
 //   ローディング → 最初の曲（画面1）→ 次の曲（画面2）→ 最後の曲 → 繋ぎ方とつなぎ目の解説（画面4）→ 再生（画面5）
 // 3曲のルートはスプレッドシートの「曲リスト」（ルート曲 → 中間曲 → 曲）から作る。
 // ビルド不要: React UMD + htm。API は backend/app.py、再生は engine.js（mp3 は切らずに秒数指定で鳴らす）。
-import { MixPlayer, loadBuffer, audioContext, eqGet, eqSet, eqReset, EQ_MIN, EQ_MAX } from "./engine.js";
+import { MixPlayer, loadBuffer, audioContext, eqGet, eqSet, eqReset, echoGet, echoSet, EQ_MIN, EQ_MAX } from "./engine.js";
 
 const { useState, useEffect, useRef, useMemo, useContext, createContext } = React;
 const html = htm.bind(React.createElement);
@@ -879,6 +879,13 @@ const LOOP_SIZES = [1, 2, 4, 8, 16, 32];
 const EQ_BANDS = [["low", "LOW", "Z"], ["mid", "MID", "X"], ["high", "HIGH", "C"]];
 function useDjControls(player) {
   const [eq, setEq] = useState(eqGet);
+  const [echo, setEchoS] = useState(echoGet);
+  const beatNow = () => player.beatAt(player.now()).beat;
+  const setEcho = (c) => setEchoS(echoSet({ ...c, beat: beatNow() }));
+  // 曲が変わったら（BPM が変わったら）エコーの間隔も合わせる
+  const beatSec = player.beatAt(player.now()).beat;
+  useEffect(() => { if (Math.abs(echoGet().beat - beatSec) > 1e-3) setEchoS(echoSet({ beat: beatSec })); }, [beatSec]);
+  useEffect(() => () => { echoSet({ on: false }); }, []);
   const loop = player.loop;
   const set = (c) => setEq(eqSet(c));
   const toggleKill = (b) => set({ kill: { [b]: !eq.kill[b] } });
@@ -896,17 +903,18 @@ function useDjControls(player) {
       else if (k === "[") loopScale(0.5);
       else if (k === "]") loopScale(2);
       else if (k === "r") setEq(eqReset());
+      else if (k === "e") setEcho({ on: !echo.on });
       else return;
       e.preventDefault();
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   });
-  return { eq, set, toggleKill, loop, loopTo, loopScale, reset: () => setEq(eqReset()) };
+  return { eq, set, toggleKill, loop, loopTo, loopScale, echo, setEcho, reset: () => setEq(eqReset()) };
 }
 
 function DjPanel({ dj, playing }) {
-  const { eq, set, toggleKill, loop, loopTo, loopScale, reset } = dj;
+  const { eq, set, toggleKill, loop, loopTo, loopScale, reset, echo, setEcho } = dj;
   const changed = eq.low || eq.mid || eq.high || eq.filter || Object.values(eq.kill).some(Boolean);
   const fl = eq.filter;
   return html`<div class="djp" onClick=${(e) => e.stopPropagation()}>
@@ -934,8 +942,16 @@ function DjPanel({ dj, playing }) {
       <button class="djp-lb sm" disabled=${!loop} onClick=${() => loopScale(0.5)} title="半分（[）">½</button>
       <button class="djp-lb sm" disabled=${!loop} onClick=${() => loopScale(2)} title="倍（]）">×2</button>
     </div>
+    <div class="djp-loop">
+      <span class="djp-l">ECHO</span>
+      <button class=${`djp-lb djp-echo${echo.on ? " on" : ""}`} onClick=${() => setEcho({ on: !echo.on })}
+        title="押しているあいだ拍に合わせて音がこだまする。切ると残響だけが残る（E）">${echo.on ? "ON" : "OFF"}</button>
+      ${[[0.5, "½"], [0.75, "¾"], [1, "1"]].map(([f, l]) => html`<button key=${f} class=${`djp-lb sm${echo.frac === f ? " sel" : ""}`}
+        onClick=${() => setEcho({ frac: f })} title=${`${l} 拍おきに返す`}>${l}</button>`)}
+      <span class="djp-hint">拍</span>
+    </div>
     <div class="djp-st">${loop ? html`<b>🔁 ${loop.beats < 1 ? `1/${1 / loop.beats}` : loop.beats} 拍ループ中</b>・0 キーで抜ける`
-      : "1〜6 キーでループ・Z X C で低/中/高を消す"}</div>
+      : "1〜6 ループ・Z X C 低/中/高を消す・E エコー"}</div>
   </div>`;
 }
 

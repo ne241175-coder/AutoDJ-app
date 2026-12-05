@@ -29,6 +29,12 @@ export function audioContext() {
     c.flt = { lp: band("lowpass", 22000, 0.9), hp: band("highpass", 10, 0.9) };
     c.master.connect(c.eq.low).connect(c.eq.mid).connect(c.eq.high).connect(c.flt.hp).connect(c.flt.lp)
       .connect(c.analyser).connect(c.destination);
+    // エコー（拍に合わせたディレイ）: master → 送り → ディレイ ⇄ 戻し、ディレイ → EQ の入口。送りを 0 にしても残響は残る（エコーアウト）
+    c.echo = { send: c.createGain(), delay: c.createDelay(4), fb: c.createGain(), tone: band("highpass", 250) };
+    c.echo.send.gain.value = 0;
+    c.echo.fb.gain.value = 0;
+    c.master.connect(c.echo.send).connect(c.echo.delay).connect(c.echo.tone).connect(c.echo.fb).connect(c.echo.delay);
+    c.echo.tone.connect(c.eq.low);
   }
   return sharedCtx;
 }
@@ -61,6 +67,20 @@ export function eqSet(change) {
   applyEq();
   return eqGet();
 }
+// エコー: on のあいだ音を送る。beat = 1拍の秒、frac = 何拍おきに返すか（1/2・3/4・1）
+const echoState = { on: false, frac: 0.75, beat: 0.5 };
+export function echoGet() { return { ...echoState }; }
+export function echoSet(change) {
+  Object.assign(echoState, change);
+  const c = audioContext(), t = c.currentTime;
+  const time = Math.min(3.9, Math.max(0.05, echoState.beat * echoState.frac));
+  if (Math.abs(c.echo.delay.delayTime.value - time) > 1e-3) c.echo.delay.delayTime.setTargetAtTime(time, t, 0.05);
+  c.echo.send.gain.setTargetAtTime(echoState.on ? 0.7 : 0, t, 0.01);
+  // 止めたあとも少し長く響かせる
+  c.echo.fb.gain.setTargetAtTime(echoState.on ? 0.5 : 0.55, t, 0.02);
+  return echoGet();
+}
+
 export function eqReset() { return eqSet({ low: 0, mid: 0, high: 0, filter: 0, kill: { low: false, mid: false, high: false } }); }
 export async function loadBuffer(id, url) {
   if (BUFFERS.has(id)) return BUFFERS.get(id);
