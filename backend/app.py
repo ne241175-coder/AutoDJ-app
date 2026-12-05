@@ -34,7 +34,9 @@ API（UI を差し替えてもこのまま使える）
   GET  /api/settings            設定（リンクからの追加・スプレッドシート）と、リンクからの追加の注意書き
   POST /api/settings            {"link_import": true, "sheet_id": URL, ...} → 保存
   POST /api/add/lookup          {"url": YouTube / Spotify / Apple Music} → 動画の題名・長さと、曲名・アーティストの候補（ダウンロードはしない）
-                                 ※ リンクからの追加（lookup と /api/add）は設定で有効にしたときだけ（無効なら 403）
+                                 アルバム・プレイリストのリンクなら {"collection": {...}, "tracks": [{title, artist, duration, url, existing}]}
+  POST /api/add/batch           {"tracks": [{"url": 曲のリンク, "title", "artist"}]} → まとめて受け付け（YouTube の検索は1曲ずつ裏で）
+                                 ※ リンクからの追加（lookup・/api/add・/api/add/batch）は設定で有効にしたときだけ（無効なら 403）
   POST /api/add                 {"url", "title", "artist", "route": [1曲目, 2曲目, 3曲目] | null}
                                  → 裏で ダウンロード → DB登録 → 解析 → ルート追加。進み具合は GET /api/add
   POST /api/routes              {"chain": [1曲目, 2曲目, 3曲目]} → 画面からルートを足す（DB の routes）
@@ -602,6 +604,19 @@ def add_song():
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     return jsonify(job), 202
+
+
+@app.post("/api/add/batch")
+def add_batch():
+    from . import addsong
+    b = request.get_json(force=True) or {}
+    try:
+        jobs = addsong.submit_many(b.get("tracks") or [])
+    except PermissionError as e:
+        return jsonify({"error": str(e), "link_disabled": True}), 403
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"jobs": jobs}), 202
 
 
 @app.get("/api/add")

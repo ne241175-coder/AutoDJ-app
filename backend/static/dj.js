@@ -1103,7 +1103,7 @@ function SurveyScreen({ survey, answers, setAnswers, live, byId, onDone, onSkip 
 //     URL（YouTube / Spotify / Apple Music の曲のリンク）を貼る → 曲名を推測（Spotify / Apple Music はそちらの曲名）→ YouTube の同じ音源 → 追加すると裏で ダウンロード → DB登録 → 解析。終わると曲選びに出る
 // ルート: 「1曲目 → 2曲目 → 3曲目」を DB に足す（スプレッドシートの曲リストと合わせて曲選びに出る）
 const NEW = "@new";
-const STAGE_JA = { queued: "順番待ち", import: "読み込み", download: "ダウンロード", register: "DB に登録", analyze: "解析中", done: "完了", error: "失敗" };
+const STAGE_JA = { queued: "順番待ち", import: "読み込み", search: "YouTube で検索", download: "ダウンロード", register: "DB に登録", analyze: "解析中", done: "完了", error: "失敗" };
 const LINK_OK = /(youtu\.?be|open\.spotify\.com\/|^spotify:|music\.apple\.com\/|^[A-Za-z0-9_-]{11}$)/;
 const jobActive = (j) => j.stage !== "done" && j.stage !== "error";
 const jobLine = (j) => j.stage === "done" ? `✓ ${j.title}: ${j.message}`
@@ -1118,6 +1118,7 @@ function AddDialog({ init, tracks, routes, onClose, onAdded, onRoutes }) {
   const [linkOn, setLinkOn] = useState(false);
   const [file, setFile] = useState(null);
   const [info, setInfo] = useState(null);
+  const [picked, setPicked] = useState(new Set());   // アルバム・プレイリストで選んだ曲（番号）
   const [look, setLook] = useState({ busy: false, err: null });
   const [title, setTitle] = useState(init.title || "");
   const titleEdited = useRef(!!init.title);
@@ -1173,6 +1174,7 @@ function AddDialog({ init, tracks, routes, onClose, onAdded, onRoutes }) {
         if (!alive) return;
         setInfo(j);
         setLook({ busy: false, err: null });
+        if (j.collection) { setPicked(new Set(j.tracks.map((t, i) => (t.existing ? -1 : i)).filter((i) => i >= 0))); return; }
         if (!titleEdited.current) setTitle(j.existing ? j.existing.title : j.title);
         setArtist((a) => a || j.artist || "");
       })
@@ -1194,6 +1196,7 @@ function AddDialog({ init, tracks, routes, onClose, onAdded, onRoutes }) {
   let problem = null;
   if (isSong && src === "file" && !file) problem = "音源ファイルを選んでください";
   else if (isSong && src === "link" && !info) problem = look.busy ? "曲を調べています…" : "YouTube・Spotify・Apple Music の曲の URL を貼ってください";
+  else if (isSong && src === "link" && info.collection) problem = picked.size ? null : "追加する曲を選んでください";
   else if (isSong && !name) problem = "曲名を入れてください";
   else if ((useRoute || !isSong) && resolved.some((c) => !c)) problem = "ルートの3曲を選んでください";
   else if ((useRoute || !isSong) && new Set(resolved).size < 3) problem = "ルートに同じ曲が2回入っています";
@@ -1207,7 +1210,7 @@ function AddDialog({ init, tracks, routes, onClose, onAdded, onRoutes }) {
     else if (titles.includes(name)) notes.push(`曲リストの「${name}」の音源として入ります`);
     if (useRoute && exists) notes.push("このルートはもうあります（曲だけ追加します）");
   }
-  if (isSong && src === "link" && info) {
+  if (isSong && src === "link" && info && !info.collection) {
     const same = byTitle.get(name);
     if (info.existing && info.existing.title !== name) notes.push(`この動画は「${info.existing.title}」として入っています。曲名を「${name}」に付け替えます`);
     else if (info.existing) notes.push("この動画はもう入っています（解析をやり直します）");
@@ -1231,6 +1234,10 @@ function AddDialog({ init, tracks, routes, onClose, onAdded, onRoutes }) {
         if (useRoute) fd.append("route", JSON.stringify(resolved));
         const job = await api("/api/add/file", { method: "POST", body: fd });
         onAdded(job);
+      } else if (isSong && info && info.collection) {
+        const tracks = info.tracks.filter((_, i) => picked.has(i)).map((t) => ({ url: t.url, title: t.title, artist: t.artist }));
+        const r = await post("/api/add/batch", { tracks });
+        onAdded(r.jobs);
       } else if (isSong) {
         const job = await post("/api/add", { url: url.trim(), title: name, artist: artist.trim() || null, route: useRoute ? resolved : null });
         onAdded(job);
@@ -1291,7 +1298,21 @@ function AddDialog({ init, tracks, routes, onClose, onAdded, onRoutes }) {
             <div><b>${info.video_title}</b><em>${info.channel}${info.duration ? `・${fmt(info.duration)}` : ""}</em></div>`
             : html`<div class=${look.err ? "ng" : "dim"}>${look.busy ? "曲を調べています…（Spotify / Apple Music は YouTube の同じ音源も探すので数秒かかります）" : look.err || "まだ URL がありません"}</div>`}
         </div>`}
-      ${isSong && html`
+      ${isSong && src === "link" && info && info.collection && html`<div class="coll">
+        <div class="coll-h">
+          ${info.collection.artwork && html`<img src=${info.collection.artwork} alt="" />`}
+          <div><b>${info.collection.title || (info.collection.kind === "album" ? "アルバム" : "プレイリスト")}</b>
+            <em>${info.collection.name} の${info.collection.kind === "album" ? "アルバム" : "プレイリスト"}・${info.collection.count} 曲・選んだ曲 ${picked.size}</em></div>
+          <button class="mini" onClick=${() => setPicked(picked.size === info.tracks.length ? new Set() : new Set(info.tracks.map((_, i) => i)))}>
+            ${picked.size === info.tracks.length ? "全部外す" : "全部選ぶ"}</button>
+        </div>
+        <div class="coll-list">${info.tracks.map((t, i) => html`<label key=${i} class=${`coll-row${t.existing ? " have" : ""}`}>
+          <input type="checkbox" checked=${picked.has(i)} onChange=${(e) => setPicked((p) => { const n = new Set(p); e.target.checked ? n.add(i) : n.delete(i); return n; })} />
+          <span class="t">${t.title}</span><span class="a">${t.artist}</span>
+          <span class="d">${t.existing ? "取り込み済み" : t.duration ? fmt(t.duration) : ""}</span></label>`)}</div>
+        <div class="note">※ 1曲ずつ順番に YouTube で同じ音源（長さが合うもの）を探して取り込みます（1曲 30秒〜1分）。見つからない曲は「追加した曲」に理由が出ます。</div>
+      </div>`}
+      ${isSong && !(src === "link" && info && info.collection) && html`
         <div class="two">
           <label class="fld"><span>曲名（曲選びに出る名前）</span>
             <input type="text" value=${title} onInput=${(e) => { titleEdited.current = true; setTitle(e.target.value); }} /></label>
@@ -1324,7 +1345,7 @@ function AddDialog({ init, tracks, routes, onClose, onAdded, onRoutes }) {
       <div class="add-foot">
         <span class=${msg ? "ng" : "dim"}>${msg || problem || ""}</span>
         <button class="cancel" onClick=${onClose}>やめる</button>
-        <button class="send" disabled=${!!problem || busy} onClick=${submit}>${busy ? "送信中…" : "追加する"}</button>
+        <button class="send" disabled=${!!problem || busy} onClick=${submit}>${busy ? "送信中…" : info && info.collection && src === "link" ? `${picked.size} 曲を追加する` : "追加する"}</button>
       </div>
     </div>
   </div>`;
@@ -2076,7 +2097,9 @@ function App() {
     ${settingsOpen && html`<${SettingsDialog} onClose=${() => setSettingsOpen(false)}
       onSaved=${() => { api("/api/sync").then(onSync).catch(() => {}); reload(); setToast({ ok: true, text: "設定を保存しました" }); }} />`}
     ${dialog && html`<${AddDialog} init=${dialog} tracks=${tracks} routes=${routes} onClose=${() => setDialog(null)}
-      onAdded=${(j) => { setJobs((js) => [j, ...js.filter((x) => x.id !== j.id)]); setToast({ ok: true, text: `「${j.title}」を追加しています（☰ で進み具合）` }); }}
+      onAdded=${(j) => { const list = Array.isArray(j) ? j : [j]; const ids = new Set(list.map((x) => x.id));
+        setJobs((js) => [...list, ...js.filter((x) => !ids.has(x.id))]);
+        setToast({ ok: true, text: list.length > 1 ? `${list.length} 曲を順番に追加しています（☰ で進み具合）` : `「${list[0].title}」を追加しています（☰ で進み具合）` }); }}
       onRoutes=${(text) => { reload(); setToast({ ok: true, text }); }} />`}
     ${toast && !menuOpen && html`<div class=${`toast${toast.ok ? "" : " bad"}`}>${toast.text}</div>`}
     ${err && html`<div class="err">${err}</div>`}

@@ -5,9 +5,13 @@ Spotify と Apple Music の音は DRM で守られていて取れない（公式
 長さが分かるので、fetch_songs.choose() で「長さが ±4秒 で同じ・Topic（アルバム音源）優先・カバー/ライブ除外」
 の動画を選べる。
 
+アルバム・プレイリストのリンクは、中の曲の一覧（collection）にして、1曲ずつ上と同じように探す。
+
 どちらもログインや API キーは要らない
-  Spotify       埋め込みページ（open.spotify.com/embed/track/<id>）に入っている曲の情報
-  Apple Music   iTunes Lookup API（itunes.apple.com/lookup?id=<曲のid>&country=<国>）
+  Spotify       埋め込みページ（open.spotify.com/embed/<track|album|playlist>/<id>）に入っている情報
+                （プレイリストは埋め込みページに出る分まで。長いものは最初の 100 曲ほど）
+  Apple Music   曲・アルバム: iTunes Lookup API（itunes.apple.com/lookup?id=<id>&country=<国>）
+                プレイリスト: ページ（music.apple.com/<国>/playlist/…）に埋め込まれた一覧
 """
 import json
 import re
@@ -34,26 +38,44 @@ def service_of(url):
     return None
 
 
-def parse(url):
-    """リンク → (サービス, 曲のid, 国)。曲以外（アルバム・プレイリスト）は理由付きで ValueError"""
+def parse_any(url):
+    """リンク → (サービス, 種類 track/album/playlist, id, 国)。アーティストなどは理由付きで ValueError"""
     u = (url or "").strip()
     m = _SPOTIFY.search(u) or _SPOTIFY_URI.match(u)
     if m:
         kind, tid = m.group(1).lower(), m.group(2)
-        if kind != "track":
-            raise ValueError("Spotify は今は1曲のリンク（open.spotify.com/track/…）だけ使えます。"
-                             "アルバム・プレイリストは中の曲の「共有 → リンクをコピー」で1曲ずつ貼ってください")
-        return "spotify", tid, None
+        if kind not in ("track", "album", "playlist"):
+            raise ValueError("Spotify は曲・アルバム・プレイリストのリンクが使えます（アーティストやポッドキャストは使えません）")
+        return "spotify", kind, tid, None
     m = _APPLE.search(u)
     if m:
         country, kind, last = m.group(1).lower(), m.group(2).lower(), m.group(3)
         q = urllib.parse.parse_qs(urllib.parse.urlparse(u).query)
         if kind == "album" and q.get("i"):           # アルバムの中の1曲: /album/名前/123?i=456
-            return "apple", q["i"][0], country
+            return "apple", "track", q["i"][0], country
         if kind == "song" and last.isdigit():
-            return "apple", last, country
-        raise ValueError("Apple Music は今は1曲のリンクだけ使えます。曲の「…」→「共有」→「リンクをコピー」で貼ってください")
-    raise ValueError("Spotify か Apple Music の曲のリンクとして読めません")
+            return "apple", "track", last, country
+        if kind == "album" and last.isdigit():
+            return "apple", "album", last, country
+        if kind == "playlist" and last.startswith("pl."):
+            return "apple", "playlist", last, country
+        raise ValueError("Apple Music は曲・アルバム・プレイリストのリンクが使えます（アーティストやミュージックビデオは使えません）")
+    raise ValueError("Spotify か Apple Music のリンクとして読めません")
+
+
+def parse(url):
+    """曲のリンク → (サービス, 曲のid, 国)。アルバム・プレイリストは ValueError（collection を使う）"""
+    service, kind, tid, country = parse_any(url)
+    if kind != "track":
+        raise ValueError("アルバム・プレイリストのリンクです（曲の一覧から選んでください）")
+    return service, tid, country
+
+
+def is_collection(url):
+    try:
+        return parse_any(url)[1] != "track"
+    except ValueError:
+        return False
 
 
 # ---------- ネット（テストでは差し替える） ----------
@@ -123,6 +145,97 @@ def track_info(url):
         return _spotify(tid) if service == "spotify" else _apple(tid, country)
     except (OSError, ValueError) as e:            # ネットにつながらない・ページの形が変わった
         raise RuntimeError(f"{SERVICE_JA[service]} から曲の情報を取れませんでした: {e}") from e
+
+
+# ---------- アルバム・プレイリスト ----------
+def _next_data(html):
+    m = re.search(r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', html, re.S)
+    if not m:
+        raise RuntimeError("Spotify のページから一覧を読めませんでした")
+    return (((json.loads(m.group(1)).get("props") or {}).get("pageProps") or {}).get("state") or {}).get("data", {}).get("entity") or {}
+
+
+def _spotify_collection(kind, cid):
+    e = _next_data(_get(f"https://open.spotify.com/embed/{kind}/{cid}"))
+    tracks = []
+    for t in e.get("trackList") or []:
+        m = re.match(r"spotify:track:([A-Za-z0-9]+)$", t.get("uri") or "")
+        if not m or not t.get("title"):
+            continue
+        tracks.append({"title": t["title"], "artist": re.sub(r"\s+", " ", (t.get("subtitle") or "").replace("\xa0", " ")).strip(),
+                       "duration": round(t["duration"] / 1000, 1) if t.get("duration") else None,
+                       "url": f"https://open.spotify.com/track/{m.group(1)}"})
+    imgs = sorted((e.get("visualIdentity") or {}).get("image") or e.get("coverArt", {}).get("sources") or [],
+                  key=lambda i: i.get("maxWidth") or i.get("width") or 0)
+    return {"name": e.get("name") or e.get("title") or "", "artwork": imgs[-1]["url"] if imgs else None, "tracks": tracks}
+
+
+def _apple_album(cid, country):
+    j = json.loads(_get(f"https://itunes.apple.com/lookup?id={cid}&country={country or 'jp'}&entity=song&limit=200"))
+    res = j.get("results") or []
+    album = next((r for r in res if r.get("wrapperType") == "collection"), {})
+    tracks = [{"title": r.get("trackName") or "", "artist": r.get("artistName") or "",
+               "duration": round(r["trackTimeMillis"] / 1000, 1) if r.get("trackTimeMillis") else None,
+               "url": f"https://music.apple.com/{country or 'jp'}/song/{r['trackId']}"}
+              for r in res if r.get("wrapperType") == "track" and r.get("trackId")]
+    art = album.get("artworkUrl100") or ""
+    return {"name": album.get("collectionName") or "", "artwork": re.sub(r"/\d+x\d+bb\.", "/600x600bb.", art) or None,
+            "tracks": tracks}
+
+
+def _apple_playlist(cid, country):
+    h = _get(f"https://music.apple.com/{country or 'jp'}/playlist/x/{cid}")
+    m = re.search(r'<script type="application/json" id="serialized-server-data">(.*?)</script>', h, re.S)
+    if not m:
+        raise RuntimeError("Apple Music のページから一覧を読めませんでした")
+    found, name = [], ""
+
+    def walk(o):
+        nonlocal name
+        if isinstance(o, dict):
+            cd = o.get("contentDescriptor")
+            if isinstance(cd, dict) and cd.get("kind") == "song" and o.get("title"):
+                found.append(o)
+                return
+            if not name and o.get("title") and isinstance(cd, dict) and cd.get("kind") == "playlist":
+                name = o["title"]
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(json.loads(m.group(1)))
+    tracks, seen = [], set()
+    for o in found:
+        url = o["contentDescriptor"].get("url") or ""
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        tracks.append({"title": o["title"], "artist": o.get("artistName") or "",
+                       "duration": round(o["duration"] / 1000, 1) if o.get("duration") else None, "url": url})
+    t = re.search(r"<title>(.*?)</title>", h, re.S)
+    return {"name": name or (re.sub(r"\s*-\s*Apple Music.*$", "", t.group(1)).strip() if t else ""),
+            "artwork": None, "tracks": tracks}
+
+
+def collection(url):
+    """アルバム・プレイリストのリンク → {"service", "kind", "name", "artwork", "tracks": [{title, artist, duration, url}]}"""
+    service, kind, cid, country = parse_any(url)
+    if kind == "track":
+        raise ValueError("曲のリンクです")
+    try:
+        if service == "spotify":
+            c = _spotify_collection(kind, cid)
+        elif kind == "album":
+            c = _apple_album(cid, country)
+        else:
+            c = _apple_playlist(cid, country)
+    except (OSError, ValueError) as e:
+        raise RuntimeError(f"{SERVICE_JA[service]} から一覧を取れませんでした: {e}") from e
+    if not c["tracks"]:
+        raise RuntimeError(f"{SERVICE_JA[service]} の{'アルバム' if kind == 'album' else 'プレイリスト'}に曲が見つかりません"
+                           "（非公開のプレイリストは読めません）")
+    return {"service": service, "kind": kind, **c}
 
 
 # ---------- YouTube の同じ音源 ----------

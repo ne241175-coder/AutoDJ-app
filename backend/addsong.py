@@ -132,11 +132,22 @@ def _source(url):
     return video_id_from(url), None
 
 
+def _lookup_collection(url):
+    """アルバム・プレイリスト → 曲の一覧（取り込み済みの曲名には印）。YouTube の検索は追加したあと1曲ずつ"""
+    c = musiclink.collection(url)
+    have = {r["title"] for r in connect().execute("SELECT title FROM tracks")}
+    return {"collection": {"service": c["service"], "name": musiclink.SERVICE_JA[c["service"]], "kind": c["kind"],
+                           "title": c["name"], "artwork": c["artwork"], "count": len(c["tracks"])},
+            "tracks": [dict(t, existing=t["title"] in have) for t in c["tracks"]]}
+
+
 def lookup(url):
     """URL の動画を調べて、曲名・アーティストの候補と、すでに取り込み済みかを返す（ダウンロードはしない）
     Spotify / Apple Music のリンクなら、曲名・アーティストはそちらの情報（正確）を使い、見つけた動画も返す"""
     settings.require_link_import()
     song = None
+    if musiclink.is_collection(url):
+        return _lookup_collection(url)
     if musiclink.service_of(url):
         r = _resolve_link(url)
         song, info = r["song"], r["video"]
@@ -228,6 +239,23 @@ def submit(url, title, artist=None, route=None, run_now=False):
     title, route = _check(title, route)
     return _enqueue({"video_id": vid, "title": title, "artist": (artist or "").strip() or None, "route": route,
                      "artwork": song["artwork"] if song else None}, run_now, same=lambda j: j["video_id"] == vid)
+
+
+def submit_many(tracks, run_now=False):
+    """アルバム・プレイリストの曲をまとめて受け付ける。tracks = [{"url": 曲のリンク, "title", "artist"}]
+    YouTube の同じ音源を探すのは、順番が来てから1曲ずつ（受け付けはすぐ終わる）"""
+    settings.require_link_import()
+    if not tracks:
+        raise ValueError("追加する曲を選んでください")
+    out = []
+    for t in tracks:
+        url = (t.get("url") or "").strip()
+        if not musiclink.service_of(url) or musiclink.is_collection(url):
+            raise ValueError(f"曲のリンクではありません: {url}")
+        title, _ = _check(t.get("title"), None)
+        out.append(_enqueue({"link": url, "title": title, "artist": (t.get("artist") or "").strip() or None, "route": None},
+                            run_now, same=lambda j, u=url: j.get("link") == u))
+    return out
 
 
 # ---------- 手元のファイル ----------
@@ -397,9 +425,13 @@ def _import_file(job, con):
 def run(job):
     """（ダウンロード or ファイルの読み込み）→ 登録 → 解析 → ルート。失敗したら stage=error と理由を残す"""
     con = connect()
-    vid, title = job["video_id"], job["title"]
-    sid = f"yt:{vid}"
     try:
+        if job.get("link") and not job["video_id"]:      # まとめて追加した曲: ここで YouTube の同じ音源を探す
+            _set(job, stage="search", progress=0.0, message="YouTube で同じ音源を探しています")
+            r = _resolve_link(job["link"])
+            _set(job, video_id=r["video"]["id"], artwork=job.get("artwork") or r["song"]["artwork"])
+        vid = job["video_id"]
+        sid = f"yt:{vid}"
         if job.get("file"):
             try:
                 path, sid, info, row = _import_file(job, con)
