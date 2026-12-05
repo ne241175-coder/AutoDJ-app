@@ -2,7 +2,7 @@
 //   ローディング → 最初の曲（画面1）→ 次の曲（画面2）→ 最後の曲 → 繋ぎ方とつなぎ目の解説（画面4）→ 再生（画面5）
 // 3曲のルートはスプレッドシートの「曲リスト」（ルート曲 → 中間曲 → 曲）から作る。
 // ビルド不要: React UMD + htm。API は backend/app.py、再生は engine.js（mp3 は切らずに秒数指定で鳴らす）。
-import { MixPlayer, loadBuffer, audioContext } from "./engine.js";
+import { MixPlayer, loadBuffer, audioContext, eqGet, eqSet, eqReset, EQ_MIN, EQ_MAX } from "./engine.js";
 
 const { useState, useEffect, useRef, useMemo, useContext, createContext } = React;
 const html = htm.bind(React.createElement);
@@ -874,6 +874,71 @@ function RatePanel({ plan, player, meta, done = {}, onClose, onSave, saving, onF
   </div>`;
 }
 
+// ---------------------------------------------------------------- DJ パネル（EQ・フィルター・ループ）
+const LOOP_SIZES = [1, 2, 4, 8, 16, 32];
+const EQ_BANDS = [["low", "LOW", "Z"], ["mid", "MID", "X"], ["high", "HIGH", "C"]];
+function useDjControls(player) {
+  const [eq, setEq] = useState(eqGet);
+  const loop = player.loop;
+  const set = (c) => setEq(eqSet(c));
+  const toggleKill = (b) => set({ kill: { [b]: !eq.kill[b] } });
+  const loopTo = (n) => { if (loop && loop.beats === n) player.exitLoop(); else player.setLoop(n); };
+  const loopScale = (f) => { if (loop) { const n = loop.beats * f; if (n >= 0.25 && n <= 64) player.setLoop(n); } };
+  // キー: Z X C = 低・中・高を消す / 1〜6 = ループ（1・2・4・8・16・32拍）/ 0 = ループ解除 / [ ] = ループを半分・倍 / R = EQ を戻す
+  useEffect(() => {
+    const key = (e) => {
+      if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+      const k = e.key.toLowerCase();
+      const band = EQ_BANDS.find((x) => x[2].toLowerCase() === k);
+      if (band) toggleKill(band[0]);
+      else if (k >= "1" && k <= "6") loopTo(LOOP_SIZES[+k - 1]);
+      else if (k === "0") player.exitLoop();
+      else if (k === "[") loopScale(0.5);
+      else if (k === "]") loopScale(2);
+      else if (k === "r") setEq(eqReset());
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+  return { eq, set, toggleKill, loop, loopTo, loopScale, reset: () => setEq(eqReset()) };
+}
+
+function DjPanel({ dj, playing }) {
+  const { eq, set, toggleKill, loop, loopTo, loopScale, reset } = dj;
+  const changed = eq.low || eq.mid || eq.high || eq.filter || Object.values(eq.kill).some(Boolean);
+  const fl = eq.filter;
+  return html`<div class="djp" onClick=${(e) => e.stopPropagation()}>
+    <div class="djp-row">
+      ${EQ_BANDS.map(([b, label, key]) => html`<div key=${b} class=${`djp-band${eq.kill[b] ? " killed" : ""}`}>
+        <span class="djp-l">${label}</span>
+        <input type="range" class="djp-v" min=${EQ_MIN} max=${EQ_MAX} step="0.5" value=${eq[b]}
+          onInput=${(e) => set({ [b]: +e.target.value })} onDblClick=${() => set({ [b]: 0 })} title="ダブルクリックで 0 dB" />
+        <span class="djp-db">${eq.kill[b] ? "KILL" : `${eq[b] > 0 ? "+" : ""}${eq[b].toFixed(eq[b] % 1 ? 1 : 0)}`}</span>
+        <button class=${`djp-kill${eq.kill[b] ? " on" : ""}`} onClick=${() => toggleKill(b)} title=${`${label} を消す（${key}）`}>${key}</button>
+      </div>`)}
+      <div class="djp-fx">
+        <span class="djp-l">FILTER <em>${Math.abs(fl) < 0.03 ? "" : fl < 0 ? "LPF" : "HPF"}</em></span>
+        <input type="range" class="djp-h" min="-1" max="1" step="0.01" value=${fl}
+          onInput=${(e) => { const v = +e.target.value; set({ filter: Math.abs(v) < 0.04 ? 0 : v }); }}
+          onDblClick=${() => set({ filter: 0 })} title="左: 高い音を消す / 右: 低い音を消す（ダブルクリックで戻す）" />
+        <div class="djp-fl"><span>こもる</span><span>うすく</span></div>
+        <button class="mini" disabled=${!changed} onClick=${reset} title="EQ とフィルターを戻す（R）">リセット</button>
+      </div>
+    </div>
+    <div class="djp-loop">
+      <span class="djp-l">LOOP</span>
+      ${LOOP_SIZES.map((n, i) => html`<button key=${n} disabled=${!playing} class=${`djp-lb${loop && loop.beats === n ? " on" : ""}`}
+        onClick=${() => loopTo(n)} title=${`${n}拍ループ（${i + 1}キー）`}>${n}</button>`)}
+      <button class="djp-lb sm" disabled=${!loop} onClick=${() => loopScale(0.5)} title="半分（[）">½</button>
+      <button class="djp-lb sm" disabled=${!loop} onClick=${() => loopScale(2)} title="倍（]）">×2</button>
+    </div>
+    <div class="djp-st">${loop ? html`<b>🔁 ${loop.beats < 1 ? `1/${1 / loop.beats}` : loop.beats} 拍ループ中</b>・0 キーで抜ける`
+      : "1〜6 キーでループ・Z X C で低/中/高を消す"}</div>
+  </div>`;
+}
+
 function PlayScreen({ tracks, plan, player, meta, onBack, onError, onFix }) {
   const menu = useMenu();
   const [saveMp3, saving] = useMp3Download(meta && meta.req, onError);
@@ -881,6 +946,9 @@ function PlayScreen({ tracks, plan, player, meta, onBack, onError, onFix }) {
   const [now, setNow] = useState(0);
   const [playing, setPlaying] = useState(player.playing);
   useRaf(() => { setNow(player.now()); setPlaying(player.playing); });
+  const dj = useDjControls(player);
+  const [djOpen, setDjOpenS] = useState(() => { try { return localStorage.getItem("autodj.djpanel") !== "0"; } catch (e) { return true; } });
+  const setDjOpen = (v) => { setDjOpenS(v); try { localStorage.setItem("autodj.djpanel", v ? "1" : "0"); } catch (e) { /* なし */ } };
   const layout = player.layout;
   const { index } = player.locate(now);
   const it = plan.items[index];
@@ -937,6 +1005,9 @@ function PlayScreen({ tracks, plan, player, meta, onBack, onError, onFix }) {
     { label: playing ? "❚❚ 一時停止" : "▶ 再生", sub: "スペース", onClick: toggle },
     { label: "次のつなぎ目の手前へ", sub: "→", onClick: skip, disabled: nextT == null || ended },
     { label: "この曲の頭へ", sub: "←", onClick: () => seekSong(index) },
+    { head: "DJ" },
+    { label: `${djOpen ? "● " : "○ "}DJ パネル（EQ・ループ）`, onClick: () => setDjOpen(!djOpen) },
+    { label: "EQ・フィルターを戻す", sub: "R", onClick: dj.reset },
     { sep: true },
     { label: "◀ 繋ぎ方へ戻る", sub: "Esc", onClick: onBack },
   ];
@@ -982,7 +1053,8 @@ function PlayScreen({ tracks, plan, player, meta, onBack, onError, onFix }) {
         <path d="M38 28 L76 50 L38 72 Z" fill="#fff" /></svg></div>
     </div>
     <div class="nowtitle" style=${{ fontSize: fitFont(it.title, 900, 46) }}>${ended ? "おしまい" : it.title}</div>
-    <div class="nowsub">${ended ? "ディスクを押すと最初から" : `${fmt(player.locate(now).pos)} / この曲は ${fmt(it.end)} まで`}</div>
+    <div class="nowsub">${ended ? "ディスクを押すと最初から" : `${fmt(player.locate(now).pos)} / この曲は ${fmt(it.end)} まで`}${dj.loop ? "・🔁 ループ中" : ""}</div>
+    ${djOpen && html`<${DjPanel} dj=${dj} playing=${playing} />`}
 
     ${nearT && !ended && html`<div class="joinbox" style=${{ borderColor: STYLE[nearT.style || "auto"].color }}>
       <div class="jb-top"><span><span class="badge" style=${{ background: nearT.manual ? "#7be0a4" : "#ffe600" }}>${nearT.manual ? (nearT.kind === "シートのつなぎメモ" ? "人が決めたつなぎ" : "選び直した位置") : nearT.explain && nearT.explain.source === "auto" ? "自動検知" : "シート"}</span>
@@ -1014,7 +1086,8 @@ function PlayScreen({ tracks, plan, player, meta, onBack, onError, onFix }) {
     <div class="times"><span>${fmt(now)}</span><span>${fmt(layout.total)}</span></div>
     <div class="timeline"><${Wave} peaks=${mixPeaks} width=${1200} height=${34} duration=${layout.total} colorAt=${mixColorAt(layout)}
       progress=${now} onSeek=${(t) => player.play(t)}
-      markers=${layout.transitionsMix.map((t, k) => ({ t, color: STYLE[plan.transitions[k].style || "auto"].color }))} /></div>
+      markers=${[...layout.transitionsMix.map((t, k) => ({ t, color: STYLE[plan.transitions[k].style || "auto"].color })),
+        ...(dj.loop ? [{ t: dj.loop.a, color: "#00ff4d" }, { t: dj.loop.b, color: "#00ff4d" }] : [])]} /></div>
     ${rating && html`<${RatePanel} plan=${plan} player=${player} meta=${meta || {}} done=${quick} onClose=${() => setRating(false)}
       onSave=${meta && meta.req ? saveMp3 : null} saving=${saving} onFix=${onFix} />`}
   </div>`;

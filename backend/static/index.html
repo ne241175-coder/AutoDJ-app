@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:," />
 <title>AutoDJ</title>
 <style>
 :root {
@@ -581,6 +582,32 @@ input[type=text] { cursor: text; }
 .gask-h { font-weight: 800; font-size: 16px; }
 .gask-h em { font-style: normal; color: var(--muted); font-size: 12px; margin-left: 8px; font-weight: 600; }
 .gask-b { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* ---- DJ パネル（EQ・フィルター・ループ） */
+.djp { position: absolute; left: 975px; top: 76px; width: 280px; border: 1.5px solid #333; border-radius: 16px; padding: 10px 12px;
+  background: #0a0a0acc; display: flex; flex-direction: column; gap: 8px; z-index: 5; }
+.djp-row { display: flex; gap: 6px; align-items: stretch; }
+.djp-l { font-size: 10px; font-weight: 800; letter-spacing: .08em; color: #aaa; }
+.djp-l em { font-style: normal; color: var(--ring); margin-left: 4px; }
+.djp-band { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 44px; }
+.djp-v { writing-mode: vertical-lr; direction: rtl; width: 22px; height: 64px; accent-color: #00b2ff; cursor: ns-resize; }
+.djp-band.killed .djp-v { opacity: .3; }
+.djp-db { font-size: 10px; color: #ccc; font-variant-numeric: tabular-nums; height: 13px; }
+.djp-band.killed .djp-db { color: #ff3d6e; font-weight: 800; }
+.djp-kill { width: 30px; height: 22px; border: 1.5px solid #444; border-radius: 7px; font-size: 11px; font-weight: 800; color: #aaa; }
+.djp-kill.on { background: #ff3d6e; border-color: #ff3d6e; color: #000; }
+.djp-fx { flex: 1; display: flex; flex-direction: column; gap: 4px; padding-left: 8px; border-left: 1px solid #262626; justify-content: center; }
+.djp-h { width: 100%; accent-color: var(--ring); }
+.djp-fl { display: flex; justify-content: space-between; font-size: 10px; color: #777; margin-top: -2px; }
+.djp-fx .mini { align-self: flex-start; font-size: 11px; margin-top: 4px; }
+.djp-loop { display: flex; align-items: center; gap: 3px; }
+.djp-loop .djp-l { margin-right: 2px; }
+.djp-lb { min-width: 23px; height: 24px; border: 1.5px solid #444; border-radius: 7px; font-size: 12px; font-weight: 800; color: #ddd; padding: 0 4px; }
+.djp-lb.on { background: #00ff4d; border-color: #00ff4d; color: #000; }
+.djp-lb.sm { min-width: 22px; color: #aaa; font-size: 11px; }
+.djp-lb:disabled { opacity: .35; }
+.djp-st { font-size: 10.5px; color: #888; line-height: 1.4; }
+.djp-st b { color: #00ff4d; }
 </style>
 </head>
 <body>

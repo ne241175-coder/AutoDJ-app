@@ -18,14 +18,50 @@ const BUFFERS = new Map();
 export function audioContext() {
   if (!sharedCtx) {
     sharedCtx = new (window.AudioContext || window.webkitAudioContext)();
-    sharedCtx.master = sharedCtx.createGain();
-    sharedCtx.analyser = sharedCtx.createAnalyser();
-    sharedCtx.analyser.fftSize = 2048;
-    sharedCtx.analyser.smoothingTimeConstant = 0.75;
-    sharedCtx.master.connect(sharedCtx.analyser).connect(sharedCtx.destination);
+    const c = sharedCtx;
+    c.master = c.createGain();
+    c.analyser = c.createAnalyser();
+    c.analyser.fftSize = 2048;
+    c.analyser.smoothingTimeConstant = 0.75;
+    // DJ の EQ（低・中・高）とフィルター（左に回すと高音が消え、右に回すと低音が消える）。ミックス全体にかかる
+    const band = (type, freq, q) => { const f = c.createBiquadFilter(); f.type = type; f.frequency.value = freq; if (q) f.Q.value = q; return f; };
+    c.eq = { low: band("lowshelf", EQ_LOW), mid: band("peaking", EQ_MID, 0.7), high: band("highshelf", EQ_HIGH) };
+    c.flt = { lp: band("lowpass", 22000, 0.9), hp: band("highpass", 10, 0.9) };
+    c.master.connect(c.eq.low).connect(c.eq.mid).connect(c.eq.high).connect(c.flt.hp).connect(c.flt.lp)
+      .connect(c.analyser).connect(c.destination);
   }
   return sharedCtx;
 }
+
+// ---- EQ・フィルター（すぐ効く。値は再生をやり直しても残る）
+const EQ_LOW = 220, EQ_MID = 1000, EQ_HIGH = 3500;
+export const EQ_MIN = -26, EQ_MAX = 6, KILL_DB = -40;
+const eqState = { low: 0, mid: 0, high: 0, kill: { low: false, mid: false, high: false }, filter: 0 };
+export function eqGet() { return JSON.parse(JSON.stringify(eqState)); }
+function applyEq() {
+  const c = audioContext(), t = c.currentTime;
+  for (const b of ["low", "mid", "high"]) {
+    c.eq[b].gain.setTargetAtTime(eqState.kill[b] ? KILL_DB : eqState[b], t, 0.015);
+  }
+  // フィルター: -1（低い音だけ）〜 0（そのまま）〜 +1（高い音だけ）。周波数は耳に合わせて対数で動かす
+  const x = eqState.filter;
+  const lp = x < 0 ? 22000 * Math.pow(250 / 22000, Math.min(1, -x)) : 22000;
+  const hp = x > 0 ? 10 * Math.pow(4000 / 10, Math.min(1, x)) : 10;
+  c.flt.lp.frequency.setTargetAtTime(lp, t, 0.02);
+  c.flt.hp.frequency.setTargetAtTime(hp, t, 0.02);
+  // 真ん中付近は共鳴を弱く（何もしていないときに音が変わらないように）
+  const q = Math.abs(x) < 0.03 ? 0.7 : 0.7 + Math.abs(x) * 5;
+  c.flt.lp.Q.setTargetAtTime(q, t, 0.05);
+  c.flt.hp.Q.setTargetAtTime(q, t, 0.05);
+}
+export function eqSet(change) {
+  for (const k of ["low", "mid", "high"]) if (change[k] != null) eqState[k] = Math.max(EQ_MIN, Math.min(EQ_MAX, +change[k]));
+  if (change.kill) Object.assign(eqState.kill, change.kill);
+  if (change.filter != null) eqState.filter = Math.max(-1, Math.min(1, +change.filter));
+  applyEq();
+  return eqGet();
+}
+export function eqReset() { return eqSet({ low: 0, mid: 0, high: 0, filter: 0, kill: { low: false, mid: false, high: false } }); }
 export async function loadBuffer(id, url) {
   if (BUFFERS.has(id)) return BUFFERS.get(id);
   const p = (async () => {
@@ -84,7 +120,76 @@ export class MixPlayer {
 
   now() {
     if (!this.playing) return this.t0;
+    if (this.loop) {        // ループ中: a〜b を回り続ける
+      const { a, b, m0, ctxStart } = this.loop;
+      const L = b - a;
+      return a + ((((m0 - a) + (this.ctx.currentTime - ctxStart)) % L) + L) % L;
+    }
     return this.t0 + (this.ctx.currentTime - this.ctxStart);
+  }
+
+  // この曲の拍の長さ（ミックスの秒。BPM を合わせた音声ならその速さ）と、拍の基準（小節頭のミックス時刻）
+  beatAt(mix) {
+    const { index } = this.locate(mix);
+    const seg = this.layout.segments[index];
+    const it = this.plan.items[index];
+    return { index, seg, beat: 60 / (it.bpm || 120), origin: seg.mixAnchor };
+  }
+
+  // ループ: いまの位置の直前の拍から beats 拍ぶんを繰り返す。ループ中に呼ぶと、始まりはそのままで長さだけ変える
+  setLoop(beats) {
+    if (!this.playing) return null;
+    const m = this.now();
+    let a, beat, index;
+    if (this.loop) ({ a, beat, index } = this.loop);
+    else {
+      const g = this.beatAt(m);
+      ({ beat, index } = g);
+      a = g.origin + Math.floor((m - g.origin) / beat + 1e-6) * beat;
+    }
+    let b = a + beats * beat;
+    // 曲の終わりをはみ出すときは、拍の単位で前にずらす（はみ出した所は音が無いので）
+    const seg0 = this.layout.segments[index];
+    if (b > seg0.mixEnd) {
+      const back = Math.ceil((b - seg0.mixEnd) / beat - 1e-6) * beat;
+      a = Math.max(seg0.mixStart, a - back);
+      b = a + beats * beat;
+    }
+    const pos = a + ((((m - a) % (b - a)) + (b - a)) % (b - a));
+    this._stopNodes();
+    clearTimeout(this.timer);
+    const ctx = this.ctx;
+    const when = ctx.currentTime + 0.02;
+    // ループの範囲をまたいで鳴っている曲（ふつうは1曲。つなぎ目の途中なら2曲）を、その範囲だけ繰り返し鳴らす
+    for (const seg of this.layout.segments) {
+      if (seg.mixStart > a + 1e-3 || seg.mixEnd < b - 1e-3) continue;
+      const src = ctx.createBufferSource();
+      src.buffer = this.buffers.get(seg.audio_url);
+      src.loop = true;
+      src.loopStart = seg.toPos(a);
+      src.loopEnd = seg.toPos(b);
+      const hp = ctx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.Q.value = 0.7;
+      hp.frequency.value = seg.hpAt(pos);
+      const gain = ctx.createGain();
+      gain.gain.value = seg.gainAt(pos);
+      src.connect(hp).connect(gain).connect(ctx.master);
+      src.start(when, seg.toPos(pos));
+      this.nodes.push(src);
+    }
+    this.loop = { a, b, beat, beats, index, m0: pos, ctxStart: when };
+    this.onloop && this.onloop(this.loop);
+    return this.loop;
+  }
+
+  // ループを抜けて、その位置から続ける（あとの予定はループした分だけ後ろにずれる）
+  exitLoop() {
+    if (!this.loop) return;
+    const m = this.now();
+    this.loop = null;
+    this.onloop && this.onloop(null);
+    if (this.playing) this.play(m);
   }
 
   // つなぎ目 k の前後だけ試聴する
@@ -96,6 +201,7 @@ export class MixPlayer {
   async play(fromMix = 0, untilMix = null) {
     await this.load();
     this.stop();
+    if (this.loop) { this.loop = null; this.onloop && this.onloop(null); }
     if (this.ctx.state === "suspended") await this.ctx.resume();
     const ctx = this.ctx;
     const startAt = ctx.currentTime + 0.12;
@@ -149,9 +255,14 @@ export class MixPlayer {
   stop() {
     clearTimeout(this.timer);
     if (this.playing) this.t0 = this.now();
+    this._stopNodes();
+    this.playing = false;
+    if (this.loop) { this.loop = null; this.onloop && this.onloop(null); }
+  }
+
+  _stopNodes() {
     for (const n of this.nodes) { try { n.stop(); } catch (e) { /* 既に停止 */ } }
     this.nodes = [];
-    this.playing = false;
   }
 
   // ミックス時刻 → (何曲目, その曲の何秒)
