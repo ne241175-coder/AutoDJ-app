@@ -13,6 +13,7 @@
   python -m backend.cli learn-links [--memos] [--reset]              評価から、つなぎ目の点数の重みを学習
   python -m backend.cli add-song ファイル|URL [--title 曲名] [--route A B C]   曲を1曲追加して解析（画面の「曲を追加」と同じ。
                                                                      URL は設定でリンクからの追加を有効にしたときだけ）
+  python -m backend.cli import-from ~/dev/AutoDJ [--dry-run]                以前の AutoDJ のデータと設定を引き継ぐ
   python -m backend.cli routes [--delete ID]                         画面で足したルートの一覧・削除
 """
 import argparse
@@ -190,6 +191,11 @@ def cmd_add_song(a):
     if j["stage"] == "error":
         raise RuntimeError(j["error"])
     print(f"[{j['track_id']}] {title}: {j['message']}")
+
+
+def cmd_import_from(a):
+    from .migrate import run
+    run(a.src, dry_run=a.dry_run, force=a.force, link=not a.no_link)
 
 
 def cmd_routes(a):
@@ -379,6 +385,13 @@ def main(argv=None):
     s.add_argument("--route", nargs=3, metavar=("1曲目", "2曲目", "3曲目"), help="曲選びに出すルート（この曲を含める）")
     s.set_defaults(fn=cmd_add_song)
 
+    s = sub.add_parser("import-from", help="別の AutoDJ（以前の版など）のデータと設定を引き継ぐ")
+    s.add_argument("src", help="引き継ぎ元の AutoDJ のフォルダ（例: ~/dev/AutoDJ）")
+    s.add_argument("--dry-run", action="store_true", help="何を写すかだけ表示する")
+    s.add_argument("--force", action="store_true", help="こちらにデータがあっても上書きする")
+    s.add_argument("--no-link", action="store_true", help="リンクからの追加を有効にしない")
+    s.set_defaults(fn=cmd_import_from)
+
     s = sub.add_parser("routes", help="画面で足したルートの一覧（--delete ID で削除）")
     s.add_argument("--delete", type=int)
     s.set_defaults(fn=cmd_routes)
@@ -430,7 +443,7 @@ def main(argv=None):
     a = p.parse_args(argv)
     try:
         a.fn(a)
-    except (ValueError, KeyError, FileNotFoundError, RuntimeError, PermissionError) as e:
+    except (ValueError, KeyError, FileNotFoundError, FileExistsError, RuntimeError, PermissionError) as e:
         print(f"エラー: {e}", file=sys.stderr)
         sys.exit(1)
 

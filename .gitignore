@@ -1,7 +1,5 @@
-data/audio/
-data/analysis/
-data/sheet/
-data/*.sqlite3
+# 自分の曲・解析結果・設定（公開しない）
+data/
 __pycache__/
 .venv
 .pytest_cache/
@@ -10,11 +8,3 @@ __pycache__/
 mix*.mp3
 mix*.wav
 mix*.txt
-data/jackets/
-data/cache/
-data/feedback.jsonl
-data/link_model.json
-data/settings.json
-data/model/
-data/checks/
-data/tempo_model.json
