@@ -39,6 +39,8 @@ def team_songs(path=SHEET_DIR / "team_songs.csv"):
     def col(prefix):
         return next((i for i, h in enumerate(head) if h.startswith(prefix)), None)
     ti, ui = col("曲名"), col("YouTube")
+    if ti is None and head and not head[0]:
+        ti = 0          # 見出しの「曲名」をうっかり消しても、A列を曲名として読む（シートの形は A列 = 曲名）
     gi = [i for i in (col("ジャンル1"), col("ジャンル2"), col("ジャンル3")) if i is not None]
     out = []
     for r in rows[1:]:

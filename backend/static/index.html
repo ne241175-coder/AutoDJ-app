@@ -454,7 +454,9 @@ input[type=text] { cursor: text; }
 .ck-tempo .sep { width: 1px; height: 18px; background: #333; margin: 0 4px; }
 .ck-tempo .tinfo { color: var(--muted); font-size: 12px; margin-left: auto; }
 .ck-tempo .busy { color: var(--ring); }
-.ck-tempo .hint, .ck-focus { flex-basis: 100%; color: #ff9b7f; font-size: 12px; }
+.ck-tempo .hint { flex-basis: 100%; color: #ff9b7f; font-size: 12px; }
+/* .ck-main は縦並びなので flex-basis: 100% にすると高さいっぱいに広がり、下の区切りの一覧が見えなくなる */
+.ck-focus { flex: none; color: #ff9b7f; font-size: 12px; }
 .ck-tempo .mini.on { background: var(--ring); color: #000; }
 .ck-row .grp { width: 22px; height: 18px; border-radius: 5px; background: #2a2a2a; color: #ddd; font-size: 11px; font-weight: 800; text-align: center; line-height: 18px; }
 .ck-row .grp.none { background: transparent; }

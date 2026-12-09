@@ -237,7 +237,7 @@ def cmd_sheet_push(a):
     rows = sheetpush.pending(connect())
     print(f"シートに無い曲: {len(rows)} 曲" + (f"（{', '.join(r['title'] for r in rows[:10])}{' …' if len(rows) > 10 else ''}）" if rows else ""))
     if rows and not a.dry_run:
-        added = sheetpush.push_pending()
+        added = sheetpush.push_pending(limit=None if a.all else sheetpush.MAX_AUTO)
         st = sheetpush.status()
         print(f"書き足しました: {len(added)} 曲" if st["ok"] else f"失敗: {st['error']}")
 
@@ -537,6 +537,7 @@ def main(argv=None):
     s = sub.add_parser("sheet-push", help="アプリにあってシートの曲リストに無い曲を、シートに書き足す")
     s.add_argument("--setup", nargs=2, metavar=("URL", "合言葉"), help="シートのウェブアプリの URL と合言葉を保存する")
     s.add_argument("--dry-run", action="store_true", help="書き足す曲を表示するだけ")
+    s.add_argument("--all", action="store_true", help=f"{20} 曲より多くても書き足す（ふつうは止める）")
     s.set_defaults(fn=cmd_sheet_push)
 
     s = sub.add_parser("genres", help="使えるジャンル一覧")

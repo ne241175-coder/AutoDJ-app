@@ -19,6 +19,7 @@ CONFIG = DATA_DIR / "sheet_push.json"
 PUSHED = SHEET_DIR / "pushed.json"
 _lock = threading.Lock()
 _last = {"time": None, "ok": None, "error": None, "added": []}
+MAX_AUTO = 20       # 一度にこれより多く書き足すことになったら、自動ではやらない（シートの読み違いを疑う）
 
 
 def config():
@@ -79,14 +80,18 @@ def pending(con):
     from .teamsheet import team_songs
     if not (SHEET_DIR / "team_songs.csv").exists():
         return []
-    on_sheet = {s["title"] for s in team_songs()}
+    songs = team_songs()
+    if not songs:
+        return []           # 曲リストが1曲も読めない（見出しが崩れた等）。全曲を書き足さないように止める
+    on_sheet = {s["title"] for s in songs}
     done = _pushed()
     rows = con.execute("SELECT * FROM tracks WHERE analyzed_at IS NOT NULL ORDER BY id").fetchall()
     return [r for r in rows if r["title"] not in on_sheet and r["title"] not in done]
 
 
-def push_pending(con=None, log=print):
-    """送っていない曲をまとめてシートへ。戻り値: 書き足した曲名（設定が無ければ None）"""
+def push_pending(con=None, log=print, limit=MAX_AUTO):
+    """送っていない曲をまとめてシートへ。戻り値: 書き足した曲名（設定が無ければ None）。
+    limit 曲より多いときは送らない（コマンドの sheet-push --all で、確かめてから送る）"""
     cfg = config()
     if not cfg:
         return None
@@ -94,6 +99,13 @@ def push_pending(con=None, log=print):
     con = con or connect()
     rows = pending(con)
     if not rows:
+        return []
+    if limit is not None and len(rows) > limit:
+        msg = (f"シートに無い曲が {len(rows)} 曲あります。多すぎるので自動では書き足しません"
+               "（シートの曲リストの見出しなどを確かめて、sheet-push --dry-run → sheet-push --all）")
+        with _lock:
+            _last.update(time=time.time(), ok=False, error=msg)
+        log(msg)
         return []
     try:
         res = _post([_row(r) for r in rows], cfg)

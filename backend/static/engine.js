@@ -273,10 +273,18 @@ export class MixPlayer {
       // 音量（等パワーのフェード）。フェードの曲線と同じ時刻に別の予約を入れると例外になるので、
       // 曲線が鳴り始めから始まるときは最初の値の予約をしない（曲線の最初の値がそのまま使われる）
       const from = Math.max(seg.mixStart, T0);
-      const fades = [seg.fadeIn, seg.fadeOut].filter((f) => f && f.mixTo - Math.max(f.mixFrom, T0) > 0.002);
-      if (!fades.some((f) => Math.max(f.mixFrom, T0) <= from + 1e-4)) gain.gain.setValueAtTime(seg.gainAt(from), when);
+      // 短く流す曲では、入るフェードと出るフェードがくっつく・重なることがある。予約が少しでも重なると
+      // ブラウザが例外にして再生が止まるので、くっつく・重なるフェードは1本の曲線にまとめる（音量は gainAt が両方を掛け合わせる）
+      const fades = [];
+      for (const f of [seg.fadeIn, seg.fadeOut].filter((x) => x && x.mixTo - Math.max(x.mixFrom, T0) > 0.002)
+        .map((x) => ({ a: Math.max(x.mixFrom, T0), b: x.mixTo })).sort((x, y) => x.a - y.a)) {
+        const last = fades[fades.length - 1];
+        if (last && f.a <= last.b + 0.01) last.b = Math.max(last.b, f.b);
+        else fades.push(f);
+      }
+      if (!fades.some((f) => f.a <= from + 1e-4)) gain.gain.setValueAtTime(seg.gainAt(from), when);
       for (const f of fades) {
-        const a = Math.max(f.mixFrom, T0), b = f.mixTo;
+        const a = f.a, b = f.b;
         const n = Math.max(2, Math.ceil((b - a) * 60));
         const curve = new Float32Array(n);
         for (let k = 0; k < n; k++) curve[k] = seg.gainAt(a + ((b - a) * k) / (n - 1));
