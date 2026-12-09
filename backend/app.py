@@ -54,7 +54,10 @@ import json
 import re
 from pathlib import Path
 
-from flask import Flask, abort, jsonify, redirect, request, send_file
+import hmac
+import os
+
+from flask import Flask, Response, abort, jsonify, redirect, request, send_file
 
 from .config import ANALYSIS_DIR, DATA_DIR
 
@@ -84,6 +87,20 @@ def _jacket_file(title):
                 return p
     return None
 app = Flask(__name__, static_folder=str(STATIC), static_url_path="/static")
+
+# 共有用のパスワード。環境変数 AUTODJ_PASSWORD を設定したときだけ、画面と API にパスワードをかける
+# （ユーザー名は何でもよい）。設定しなければ今まで通り。
+_PASSWORD = os.environ.get("AUTODJ_PASSWORD") or None
+
+
+@app.before_request
+def _require_password():
+    if not _PASSWORD:
+        return None
+    a = request.authorization
+    if a and a.password and hmac.compare_digest(a.password.encode(), _PASSWORD.encode()):
+        return None
+    return Response("AutoDJ: パスワードが必要です", 401, {"WWW-Authenticate": 'Basic realm="AutoDJ", charset="UTF-8"'})
 
 
 def _sheet():
