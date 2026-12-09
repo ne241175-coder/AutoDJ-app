@@ -4,6 +4,17 @@
 // ビルド不要: React UMD + htm。API は backend/app.py、再生は engine.js（mp3 は切らずに秒数指定で鳴らす）。
 import { MixPlayer, loadBuffer, audioContext, eqGet, eqSet, eqReset, echoGet, echoSet, recStart, recStop, recState, EQ_MIN, EQ_MAX } from "./engine.js";
 
+// 同じ Wi-Fi の人が http://192.168…/ で開くと navigator.clipboard が使えない（https か localhost だけ）ので、古いやり方でコピーする
+async function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+  const ta = document.createElement("textarea");
+  ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta); ta.select();
+  const ok = document.execCommand("copy");
+  ta.remove();
+  if (!ok) throw new Error("このブラウザではコピーできません");
+}
+
 const { useState, useEffect, useRef, useMemo, useContext, createContext } = React;
 const html = htm.bind(React.createElement);
 
@@ -298,7 +309,7 @@ function SelectScreen({ step, options, picks, byTitle, onPick, onBack, routesOk,
         try {
           const j = await (await fetch(`/api/structure_draft/${cur.id}`)).json();
           if (j.error) throw new Error(j.error);
-          await navigator.clipboard.writeText(j.tsv);
+          await copyText(j.tsv);
           onNotice && onNotice(`「${cur.title}」の構成の下書き（${j.rows} 行）をコピーしました。シートの「構成」タブの一番下に貼り、聞いて直したらメモの「下書き」を消してください`);
         } catch (e) { onNotice && onNotice(`コピーできませんでした: ${e.message}`, false); }
       } }] : []),
@@ -1896,7 +1907,7 @@ function CheckScreen({ onBack, onError, onSaved, initial }) {
     : learnSt.error ? `学び直せませんでした: ${learnSt.error}`
     : learnSt.summary && learnSt.summary.labels_cv ? `学習済み（${learnSt.summary.n_songs}曲。1曲ずつ外した採点: 区切り ${pct(learnSt.summary.boundary_cv)}・サビ検出率 ${pct(learnSt.summary.labels_cv.chorus_recall)}・同じ部分 ${pct(learnSt.summary.labels_cv.pair_f)}）`
     : null;
-  const copy = async (text) => { try { await navigator.clipboard.writeText(text); setMsg((m) => ({ ...m, copied: true })); } catch (e) { onError("コピーできませんでした"); } };
+  const copy = async (text) => { try { await copyText(text); setMsg((m) => ({ ...m, copied: true })); } catch (e) { onError("コピーできませんでした"); } };
 
   menu.current = [
     { head: "構成を確かめる" },

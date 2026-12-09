@@ -337,8 +337,8 @@ def survey_answer():
 @app.get("/api/sync")
 def sync_status():
     """シートとの自動同期のようす（version が変わったら画面は曲の一覧を読み直す）"""
-    from . import autosync
-    return jsonify(autosync.status())
+    from . import autosync, sheetpush
+    return jsonify({**autosync.status(), "push": sheetpush.status()})
 
 
 @app.post("/api/sync")
@@ -873,13 +873,32 @@ def main():
     import argparse
     p = argparse.ArgumentParser()
     p.add_argument("--port", type=int, default=5050)
+    p.add_argument("--share", action="store_true",
+                   help="同じ Wi-Fi / LAN の人も開けるようにする（だれでも曲の追加・構成の書き換えができるので、信頼できるネットで）")
     a = p.parse_args()
     print(f"AutoDJ: http://localhost:{a.port}  （終了は Ctrl+C）")
+    if a.share:
+        for ip in _lan_ips():
+            print(f"  同じネットの人はこちら: http://{ip}:{a.port}")
     from . import autosync, settings
     if autosync.INTERVAL_MIN > 0 and settings.sheet_configured():
         print(f"シートを {autosync.INTERVAL_MIN:g} 分ごとに取り込みます（AUTODJ_SYNC_MIN=0 で止める）")
         autosync.start()
-    app.run(host="127.0.0.1", port=a.port, debug=False, threaded=True)
+    app.run(host="0.0.0.0" if a.share else "127.0.0.1", port=a.port, debug=False, threaded=True)
+
+
+def _lan_ips():
+    """この PC の LAN の IP アドレス（ほかの人に伝える URL 用）"""
+    import socket
+    ips = []
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("10.255.255.255", 1))      # 実際には送らない。外向きに使うアドレスを知るだけ
+        ips.append(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    return ips or ["（この PC の IP アドレス）"]
 
 
 if __name__ == "__main__":

@@ -4,7 +4,8 @@
   1. シートを取り込む（構成・曲リスト・以前のシートのルート）。中身が変わったときだけ書き直す
   2. 曲リストにあってアプリに無い曲 → ダウンロード → 登録 → 解析（addsong のキューに入れる）
   3. 曲リストの URL が変わった曲 → その動画で取り込み直す（構成を測った動画と音源をそろえる）
-  4. 構成が入った・直った曲 → 次に曲を選ぶときから、その構成でつなぎ目を決める（library のキャッシュが作り直される）
+  4. アプリで足した曲 → シートの曲リストに書き足す（backend/sheetpush.py。設定してあれば）
+  5. 構成が入った・直った曲 → 次に曲を選ぶときから、その構成でつなぎ目を決める（library のキャッシュが作り直される）
 
 AUTODJ_SYNC_MIN（分。既定 5、0 で止める）で間隔を変えられる。
 シートが設定されていなければ（「☰ → 設定」）何もしない。2 の取り込みは、リンクからの追加を有効にしたときだけ。
@@ -95,6 +96,8 @@ def run_once(log=print, fetch=True):
         _note_failures()
         con = connect()
         queued, no_url = _submit_new(con, log)
+        from . import sheetpush
+        sheetpush.push_pending(con, log)     # アプリにあってシートに無い曲を書き足す（送れなかった曲の送り直しも）
         from .teamsheet import team_songs
         with _lock:
             _status.update(last=time.time(), ok=True, error=None, configured=True, structure=len(structure),

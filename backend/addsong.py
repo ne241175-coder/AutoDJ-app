@@ -541,6 +541,8 @@ def _finish(job, con, path, sid, info, row, url):
             except Exception:
                 pass                           # おすすめが出せなくても曲は使える
         _set(job, stage="done", progress=1.0, message=msg, finished=time.time())
+        from . import sheetpush
+        sheetpush.push_soon()              # シートの曲リストにも書き足す（設定してあれば）
     except Exception as e:                      # 画面に理由を出す
         _set(job, stage="error", error=_first_line(e), message="失敗しました", finished=time.time())
     finally:

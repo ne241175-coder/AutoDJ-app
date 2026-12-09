@@ -224,6 +224,24 @@ def cmd_import_from(a):
     run(a.src, dry_run=a.dry_run, force=a.force, link=not a.no_link)
 
 
+def cmd_sheet_push(a):
+    from . import sheetpush
+    if a.setup:
+        sheetpush.save_config(*a.setup)
+        print(f"保存しました: {sheetpush.CONFIG}（アプリを起動していれば、次の同期から書き足します）")
+    if not sheetpush.config():
+        print("まだ設定がありません: python -m backend.cli sheet-push --setup \"ウェブアプリの URL\" \"合言葉\"（sheets/autodj.gs の説明を参照）")
+        return
+    from .sheet import fetch_csv
+    fetch_csv()
+    rows = sheetpush.pending(connect())
+    print(f"シートに無い曲: {len(rows)} 曲" + (f"（{', '.join(r['title'] for r in rows[:10])}{' …' if len(rows) > 10 else ''}）" if rows else ""))
+    if rows and not a.dry_run:
+        added = sheetpush.push_pending()
+        st = sheetpush.status()
+        print(f"書き足しました: {len(added)} 曲" if st["ok"] else f"失敗: {st['error']}")
+
+
 def cmd_routes(a):
     from .db import delete_route, list_routes
     con = connect()
@@ -469,6 +487,11 @@ def main(argv=None):
     s.add_argument("--min-pairs", type=int, default=3)
     s.add_argument("--reset", action="store_true", help="学習した重みを消して、手で決めた値に戻す")
     s.set_defaults(fn=cmd_learn_links)
+
+    s = sub.add_parser("sheet-push", help="アプリにあってシートの曲リストに無い曲を、シートに書き足す")
+    s.add_argument("--setup", nargs=2, metavar=("URL", "合言葉"), help="シートのウェブアプリの URL と合言葉を保存する")
+    s.add_argument("--dry-run", action="store_true", help="書き足す曲を表示するだけ")
+    s.set_defaults(fn=cmd_sheet_push)
 
     s = sub.add_parser("genres", help="使えるジャンル一覧")
     s.set_defaults(fn=lambda a: print(", ".join(GENRES)))

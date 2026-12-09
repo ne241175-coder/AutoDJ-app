@@ -10,12 +10,21 @@
  *   シートの メニュー「拡張機能」→「Apps Script」→ このファイルの中身を貼って保存 →
  *   上の関数の選択で「setup」を選んで ▶ 実行 → Google の許可画面で許可する
  *   以降は 曲リストを編集したとき と 10 分ごと に自動で動く。シートのメニュー「AutoDJ」からも動かせる
+ *
+ * 3. アプリ → シート（AutoDJ で足した曲を曲リストに書き足す）を使うとき（最初の1回だけ）
+ *   関数「setupPush」を ▶ 実行 → 出てきた合言葉を控える →
+ *   右上「デプロイ」→「新しいデプロイ」→ 種類「ウェブアプリ」、実行ユーザー「自分」、アクセス「全員」→ デプロイ →
+ *   出てきたウェブアプリの URL と合言葉を、AutoDJ で
+ *     python -m backend.cli sheet-push --setup "URL" "合言葉"
+ *   （このファイルを書き換えたら「デプロイを管理」→ 編集 → バージョン「新バージョン」で出し直す。URL は変わらない）
  */
 
 const SONGS = '曲リスト';
 const STRUCT = '構成';
 const COL_TITLE = 1;     // 曲リスト A: 曲名
 const COL_URL = 7;       // 曲リスト G: YouTube
+const COL_GENRE = 2;     // 曲リスト B〜D: ジャンル1〜3
+const COL_MEMO = 9;      // 曲リスト I: メモ
 const COL_EFFECTIVE = 13; // 構成 M: 曲（自動）
 const MAX_ROW = 4836;     // 構成タブの式が入っている最後の行（式の範囲を広げたらここも変える）
 const AUTO_NOTE = '動画のタイトル「';
@@ -25,6 +34,7 @@ function onOpen() {
   SpreadsheetApp.getUi().createMenu('AutoDJ')
     .addItem('曲名と構成の枠を今すぐ作る', 'autodjSync')
     .addItem('自動で動くようにする（最初に1回）', 'setup')
+    .addItem('AutoDJ からの書き足しの合言葉を出す', 'setupPush')
     .addToUi();
 }
 
@@ -182,4 +192,89 @@ function renameBlock_(e) {
   const a = st.getRange(2, 1, st.getMaxRows() - 1, 1).getValues().map((x) => String(x[0]).trim());
   if (a.includes(after)) return;                                     // 新しい名前の枠がもうある
   a.forEach((x, i) => { if (x === before) st.getRange(i + 2, 1).setValue(after); });   // 前からある枠は全行に曲名が入っている
+}
+
+// ---------- 4. アプリ → シート（ウェブアプリ） ----------
+/** 合言葉を作って（作ってあればそのまま）表示する。AutoDJ 側の data/sheet_push.json に入れる */
+function setupPush() {
+  const props = PropertiesService.getScriptProperties();
+  let token = props.getProperty('AUTODJ_TOKEN');
+  if (!token) {
+    token = Utilities.getUuid().replace(/-/g, '');
+    props.setProperty('AUTODJ_TOKEN', token);
+  }
+  const msg = `合言葉: ${token}\n\n「デプロイ」→「新しいデプロイ」→ ウェブアプリ（実行: 自分 / アクセス: 全員）で出た URL と一緒に、\n` +
+    `AutoDJ で  python -m backend.cli sheet-push --setup "URL" "${token}"  を実行してください。`;
+  try {
+    SpreadsheetApp.getUi().alert('AutoDJ', msg, SpreadsheetApp.getUi().ButtonSet.OK);
+  } catch (e) {
+    Logger.log(msg);          // エディタから実行したとき
+  }
+}
+
+function json_(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function ytId_(url) {
+  const m = String(url || '').match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/embed\/)([\w-]{11})/);
+  return m ? m[1] : '';
+}
+
+/** AutoDJ から {token, songs: [{title, url, genres, memo}]} を受け取り、曲リストに無い曲を一番下に足す。
+ *  同じ曲名か同じ YouTube 動画がもうあれば足さない（URL が空なら URL だけ入れる） */
+function doPost(e) {
+  let body;
+  try {
+    body = JSON.parse(e.postData.contents);
+  } catch (err) {
+    return json_({ ok: false, error: 'JSON が読めません' });
+  }
+  const token = PropertiesService.getScriptProperties().getProperty('AUTODJ_TOKEN');
+  if (!token || body.token !== token) return json_({ ok: false, error: '合言葉が違います' });
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(30000)) return json_({ ok: false, error: 'シートが混んでいます（あとで送り直します）' });
+  try {
+    const sh = SpreadsheetApp.getActive().getSheetByName(SONGS);
+    const n = Math.max(0, sh.getLastRow() - 1);
+    const vals = n ? sh.getRange(2, 1, n, COL_URL).getValues() : [];
+    const byTitle = {};
+    const byVid = {};
+    let last = 0;                                                   // 曲名か URL が入っている最後の行（0 始まり）
+    vals.forEach((r, i) => {
+      const t = String(r[COL_TITLE - 1]).trim();
+      const v = ytId_(r[COL_URL - 1]);
+      if (t) byTitle[t] = i;
+      if (v) byVid[v] = i;
+      if (t || String(r[COL_URL - 1]).trim()) last = i + 1;
+    });
+    const added = [];
+    const skipped = [];
+    let row = last + 2;
+    (body.songs || []).forEach((s) => {
+      const title = String(s.title || '').trim();
+      if (!title) return;
+      const vid = ytId_(s.url);
+      const at = title in byTitle ? byTitle[title] : (vid && vid in byVid ? byVid[vid] : -1);
+      if (at >= 0) {
+        if (s.url && !String(vals[at][COL_URL - 1]).trim()) sh.getRange(at + 2, COL_URL).setValue(s.url);
+        skipped.push(title);
+        return;
+      }
+      const g = (s.genres || []).slice(0, 3);
+      while (g.length < 3) g.push('');
+      sh.getRange(row, COL_TITLE).setValue(title);
+      sh.getRange(row, COL_GENRE, 1, 3).setValues([g]);
+      if (s.url) sh.getRange(row, COL_URL).setValue(s.url);
+      if (s.memo) sh.getRange(row, COL_MEMO).setValue(s.memo);
+      byTitle[title] = row - 2;
+      if (vid) byVid[vid] = row - 2;
+      added.push(title);
+      row++;
+    });
+    if (added.length) addBlocks_();                                 // 構成タブの枠も作る（スクリプトの書き込みでは onEdit が動かないので）
+    return json_({ ok: true, added: added, skipped: skipped });
+  } finally {
+    lock.releaseLock();
+  }
 }
