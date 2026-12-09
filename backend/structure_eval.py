@@ -39,6 +39,10 @@ def truth_songs(con=None, need_bar_data=False):
             continue
         secs, _ = aligned_sections(s, a)
         out.append((row["id"], name, a, secs))
+    from . import collected                  # ほかの人が直して送ってくれた構成
+    for key, title, a, s in collected.songs():
+        if a["structure"].get("sections") and (a["structure"].get("bar_data") or not need_bar_data):
+            out.append((key, title, a, [dict(x) for x in s["sections"]]))
     return out
 
 

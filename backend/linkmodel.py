@@ -317,7 +317,9 @@ def cross_validate(pairs):
 
 def learn(records=None, min_pairs=3, path=None, extra_pairs=None):
     """評価を読み込んで学習し、data/link_model.json に保存する。結果の要約を返す"""
-    records = load_feedback() if records is None else records
+    if records is None:
+        from . import collected              # ほかの人が送ってくれた「良い／微妙」も使う
+        records = load_feedback() + collected.feedback()
     pairs = pairs_from_feedback(records) + list(extra_pairs or [])
     if len(pairs) < min_pairs:
         return {"saved": False, "n_pairs": len(pairs), "n_feedback": len(records),

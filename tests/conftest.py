@@ -14,6 +14,18 @@ def _own_settings(tmp_path, monkeypatch):
     monkeypatch.delenv("AUTODJ_LINK_IMPORT", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _own_contribute(tmp_path, monkeypatch):
+    """本物の同意・送信待ち・集めたデータを読まない（送り先なし = 何も送らない）"""
+    from backend import collected, contribute
+    monkeypatch.setattr(contribute, "STATE", tmp_path / "contribute.json")
+    monkeypatch.setattr(contribute, "OUTBOX", tmp_path / "outbox")
+    monkeypatch.setattr(contribute, "ENDPOINT_FILE", tmp_path / "endpoint.txt")
+    monkeypatch.delenv("AUTODJ_CONTRIBUTE_URL", raising=False)
+    monkeypatch.setattr(collected, "ITEMS", tmp_path / "collected" / "items")
+    monkeypatch.setattr(collected, "ADMIN", tmp_path / "contribute_admin.json")
+
+
 @pytest.fixture
 def link_on(monkeypatch):
     """リンクからの追加を有効にする"""

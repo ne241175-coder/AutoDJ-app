@@ -198,6 +198,10 @@ def learn(truth_json=None, threshold=None, min_confidence=0.0, con=None, log=pri
         if a is None or not a["structure"].get("bar_features"):
             continue
         pairs.append((tid, a, times))
+    from . import collected                  # ほかの人が直して送ってくれた構成（開発者が contribute-pull したもの）
+    for key, _, a, s in collected.songs():
+        if a["structure"].get("bar_features"):
+            pairs.append((key, a, sorted(x["start"] for x in s["sections"] if x["start"] > 1.0)))
     data = build_dataset(pairs)
     if len(data) < 3:
         raise RuntimeError(f"学習に使える曲が {len(data)} 曲しかありません（正解があり、v0.3 以降で解析済みの曲が3曲以上必要）。"
@@ -280,7 +284,8 @@ def learn_tempo(con=None, log=print):
     """画面で直した拍から、BPM の倍・半分と小節頭の決め方を学ぶ（analysis/tempo_model.py）"""
     from .analysis import tempo_model
     from .checks import all_tempos
-    tempos = list(all_tempos(con).values())
+    from . import collected
+    tempos = list(all_tempos(con).values()) + collected.tempos()
     if not tempos:
         return None
     return tempo_model.learn(tempos, log=log)
@@ -310,6 +315,11 @@ def collect_chorus_truth(con=None):
             continue
         secs, _ = aligned_sections(s, a)
         out.append((row["id"], a, secs))
+    from . import collected
+    for key, _, a, s in collected.songs():
+        st = a["structure"]
+        if st.get("sections") and len(st.get("chorus_features") or []) == len(st["sections"]):
+            out.append((key, a, [dict(x) for x in s["sections"]]))
     return out
 
 

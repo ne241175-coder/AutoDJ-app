@@ -29,6 +29,8 @@ API（UI を差し替えてもこのまま使える）
   GET  /api/feedback            評価の件数と、いま使っている重み（手で決めた値 or 学習した値）、「微妙」の理由の集計
   POST /api/render              /api/plan と同じ指定で、できたミックスを mp3 に書き出してダウンロード
                                  （同じ指定なら data/cache/mix/ に作ったものを使い回す）
+  GET  /api/contribute          学習データの提供の同意・送信待ちの数。POST {"share": bool} で同意を変える
+  POST /api/inquiry             問い合わせ {"text", "email", "category", "context"} → 開発者のシート（backend/contribute.py）
   POST /api/add/file            multipart: file（音源）, title, artist, route（JSON） → 裏で 読み込み → DB登録 → 解析 → ルート追加
   POST /api/add/guess           multipart: file → 埋め込みの曲名・アーティスト（ファイル名からの推測）
   GET  /api/settings            設定（リンクからの追加・スプレッドシート）と、リンクからの追加の注意書き
@@ -478,8 +480,9 @@ def check_save(tid):
         return jsonify({"error": str(e)}), 400
     except KeyError:
         abort(404)
-    from . import autosync, relearn
+    from . import autosync, contribute, relearn
     autosync.bump()          # 画面に「曲の一覧（構成あり）」を読み直してもらう
+    contribute.on_check(entry)               # 「送ってよい」を選んだ人だけ、開発者に送る
     # 直した構成を正解に加えて、裏で学び直す（区切り・同じ部分のまとめ方・サビ → 全曲の構成を付け直す）
     if app.config.get("AUTO_LEARN", True):
         relearn.request_learn(f"「{entry['title']}」の構成を保存")
@@ -497,6 +500,8 @@ def check_tempo_save(tid):
         return jsonify({"error": str(e)}), 400
     except KeyError:
         abort(404)
+    from . import contribute
+    contribute.on_tempo(entry)
     if app.config.get("AUTO_LEARN", True):
         relearn.request_reanalyze(tid)
     return jsonify({"ok": True, "tempo": entry, "reanalyzing": True})
@@ -678,6 +683,32 @@ def settings_save():
     return jsonify({"settings": s, "link_notice": settings.LINK_NOTICE})
 
 
+# ---------- 問い合わせ・学習データの提供（backend/contribute.py） ----------
+@app.get("/api/contribute")
+def contribute_status():
+    from . import contribute
+    return jsonify(contribute.status())
+
+
+@app.post("/api/contribute")
+def contribute_set():
+    """{"share": true|false} 直した構成・評価を開発者に送るか"""
+    from . import contribute
+    return jsonify(contribute.set_share(bool((request.get_json(force=True) or {}).get("share"))))
+
+
+@app.post("/api/inquiry")
+def inquiry():
+    """{"text", "email"（任意）, "category", "context": {画面・曲など}} → 開発者のシートへ"""
+    from . import contribute
+    b = request.get_json(force=True) or {}
+    try:
+        rid = contribute.inquiry(b.get("text"), b.get("email"), b.get("category"), b.get("context"))
+    except (ValueError, RuntimeError) as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"ok": True, "id": rid, **contribute.status()})
+
+
 # ---------- 曲を追加（手元のファイル） ----------
 def _save_upload(f):
     import uuid
@@ -852,6 +883,8 @@ def feedback():
                         "out": l.get("out"), "in": l.get("in"), "style": l.get("style"),
                         "kind": l.get("kind"), "better_kind": l.get("better_kind")} for l in links]}
     saved = linkmodel.record(entry)
+    from . import contribute
+    contribute.on_feedback(saved)            # 「送ってよい」を選んだ人だけ、開発者に送る
     res = linkmodel.learn() if app.config.get("AUTO_LEARN", True) else {"saved": False}
     return jsonify({"ok": True, "id": saved["id"], "learned": res.get("saved", False), "model": linkmodel.model_info(),
                     "message": res.get("message")})
@@ -865,6 +898,8 @@ def feedback_reasons(fid):
         linkmodel.add_reasons(fid, body.get("k"), body.get("reasons"))
     except KeyError:
         return jsonify({"error": "その評価が見つかりません"}), 404
+    from . import contribute
+    contribute.on_reasons(fid, body.get("k"), linkmodel.clean_reasons(body.get("reasons")))
     res = linkmodel.learn() if app.config.get("AUTO_LEARN", True) else {"saved": False}
     return jsonify({"ok": True, "learned": res.get("saved", False), "model": linkmodel.model_info()})
 
@@ -901,6 +936,8 @@ def main():
     if autosync.INTERVAL_MIN > 0 and settings.sheet_configured():
         print(f"シートを {autosync.INTERVAL_MIN:g} 分ごとに取り込みます（AUTODJ_SYNC_MIN=0 で止める）")
         autosync.start()
+    from . import contribute
+    contribute.start()                       # 送れなかった問い合わせ・学習データを送り直す
     app.run(host="0.0.0.0" if a.share else "127.0.0.1", port=a.port, debug=False, threaded=True)
 
 

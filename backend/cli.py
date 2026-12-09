@@ -331,6 +331,43 @@ def cmd_bridges(a):
         print(f"  {x['score']:.2f}  {x['title']}（{'・'.join(x['new_genres']) or '-'}）  {' / '.join(x['why']) or '-'}")
 
 
+def cmd_contribute_pull(a):
+    from . import collected
+    if a.setup:
+        collected.save_admin(*a.setup)
+        print(f"保存しました: {collected.ADMIN}")
+    if not a.summary:
+        n = collected.pull()
+        print("取ってきました: " + ("、".join(f"{k} {v} 件" for k, v in n.items()) if n else "新しいものはありません"))
+    s = collected.summary()
+    print(f"集まった学習データ: 構成 {s['songs']} 曲・拍 {s['tempos']} 曲・つなぎの評価 {s['feedback']} 回分（{s['clients']} 人から）")
+    print("→ learn・learn-links で、これも使って学び直します。良くなったら models-bundle で同梱モデルにします")
+
+
+# 学び直したモデル（data/）→ 配布する同梱モデル（backend/）
+BUNDLE = [("model/boundary{v}.json", "analysis/default_boundary_model{v}.json"),
+          ("model/chorus{v}.json", "analysis/default_chorus_model{v}.json"),
+          ("model/labels{v}.json", "analysis/default_label_params{v}.json"),
+          ("model/roles{v}.json", "analysis/default_role_model{v}.json")]
+
+
+def cmd_models_bundle(a):
+    import shutil
+    from pathlib import Path
+    from .config import DATA_DIR
+    backend = Path(__file__).resolve().parent
+    pairs = [(DATA_DIR / s.format(v=v), backend / d.format(v=v)) for s, d in BUNDLE for v in ("", "_nostem")]
+    pairs.append((DATA_DIR / "link_model.json", backend / "default_link_model.json"))
+    for src, dst in pairs:
+        if not src.exists():
+            print(f"  ない（学習していない）: {src.relative_to(DATA_DIR)}")
+            continue
+        print(f"  {src.relative_to(DATA_DIR)} → backend/{dst.relative_to(backend)}")
+        if not a.dry_run:
+            shutil.copyfile(src, dst)
+    print("（--dry-run なので書き換えていません）" if a.dry_run else "同梱モデルを書き換えました。テストを通してからコミットしてください")
+
+
 def cmd_learn_links(a):
     from . import linkmodel as lm
     if a.reset:
@@ -487,6 +524,15 @@ def main(argv=None):
     s.add_argument("--min-pairs", type=int, default=3)
     s.add_argument("--reset", action="store_true", help="学習した重みを消して、手で決めた値に戻す")
     s.set_defaults(fn=cmd_learn_links)
+
+    s = sub.add_parser("contribute-pull", help="（開発者）ほかの人から集まった学習データを、受付のシートから取ってくる")
+    s.add_argument("--setup", nargs=2, metavar=("URL", "合言葉"), help="受付のウェブアプリの URL と取り出しの合言葉を保存する")
+    s.add_argument("--summary", action="store_true", help="取ってこないで、手元にある分の数だけ出す")
+    s.set_defaults(fn=cmd_contribute_pull)
+
+    s = sub.add_parser("models-bundle", help="（開発者）学び直したモデルを、配布する同梱モデル（backend/）にする")
+    s.add_argument("--dry-run", action="store_true")
+    s.set_defaults(fn=cmd_models_bundle)
 
     s = sub.add_parser("sheet-push", help="アプリにあってシートの曲リストに無い曲を、シートに書き足す")
     s.add_argument("--setup", nargs=2, metavar=("URL", "合言葉"), help="シートのウェブアプリの URL と合言葉を保存する")

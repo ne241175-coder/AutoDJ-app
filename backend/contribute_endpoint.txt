@@ -1,0 +1,3 @@
+# 問い合わせ・学習データの送り先（開発者のスプレッドシートの Apps Script ウェブアプリの URL）。
+# sheets/collect.gs をデプロイして出た https://script.google.com/macros/s/…/exec を、下の行に1行で書く。
+# 空なら、問い合わせもデータの提供も使えない（それ以外はふつうに動く）。

@@ -1165,6 +1165,8 @@ function PlayScreen({ tracks, plan, player, meta, onBack, onError, onFix }) {
     </div>
     <div class="nowtitle" style=${{ fontSize: fitFont(it.title, 900, 46) }}>${ended ? "おしまい" : it.title}</div>
     <div class="nowsub">${ended ? "ディスクを押すと最初から" : `${fmt(player.locate(now).pos)} / この曲は ${fmt(it.end)} まで`}${dj.loop ? "・🔁 ループ中" : ""}</div>
+    ${!ended && onFix && html`<button class="fixbtn" onClick=${() => onFix(it.track_id, "self")}
+      title="サビの位置や区切りがずれていたら、聞きながら直せます。直したものは学習に使われます">🛠 この曲の構成が変？ 直す</button>`}
     ${djOpen && html`<${DjPanel} dj=${dj} playing=${playing} now=${now} cues=${cues} onCue=${(t) => player.play(t)} onError=${onError} />`}
 
     ${nearT && !ended && html`<div class="joinbox" style=${{ borderColor: STYLE[nearT.style || "auto"].color }}>
@@ -2008,6 +2010,7 @@ function CheckScreen({ onBack, onError, onSaved, initial }) {
         ${focus === "beat" && html`<span class="hint">「拍がずれた」と評価された曲です。クリック音を鳴らして聞き、ずれていたら BPM と小節頭を直して保存してください</span>`}
       </div>`}
       ${focus === "section" && html`<div class="ck-focus">「区切りがずれてる」と評価された曲です。区切りとラベルを直して「これで合ってる（保存）」を押すと、正解として学習に使います</div>`}
+      ${focus === "self" && html`<div class="ck-focus">再生しながら聞いて、サビやAメロの位置がずれていたら、区切り（線）を動かしたりラベルを付け直したりして「これで合ってる（保存）」を押してください。直した構成は、次のつなぎから使われ、学習にも加わります</div>`}
       <div class="ck-rows">
         ${secs.map((s, i) => {
           const c = edit.from === "auto" && i > 0 ? autoConf(s.start) : null;
@@ -2413,6 +2416,74 @@ function BridgeScreen({ tracks, onBack, onError, onTracksChanged, onUseSet, init
   </div>`;
 }
 
+// ---------------------------------------------------------------- 問い合わせ・学習データの提供（backend/contribute.py）
+const INQ_KINDS = ["うまく動かない", "曲の構成・拍が変", "つなぎ方について", "こうしてほしい", "その他"];
+function InquiryDialog({ context, onClose, onDone }) {
+  const box = useRef();
+  const [st, setSt] = useState(null);
+  const [kind, setKind] = useState(INQ_KINDS[0]);
+  const [text, setText] = useState("");
+  const [email, setEmail] = useState("");
+  const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api("/api/contribute").then(setSt).catch((e) => setMsg(e.message));
+    const key = (e) => {
+      if (box.current && box.current.contains(e.target)) return;
+      e.stopImmediatePropagation();
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, []);
+  const send = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      const j = await post("/api/inquiry", { text, email, category: kind, context });
+      onDone(`問い合わせを受け付けました（受付番号 ${j.id}）${j.queued ? "。ネットにつながったら送ります" : ""}`);
+      onClose();
+    } catch (e) { setMsg(e.message); setBusy(false); }
+  };
+  const share = async (v) => { try { setSt(await post("/api/contribute", { share: v })); } catch (e) { setMsg(e.message); } };
+  return html`<div>
+    <div class="add-veil" onClick=${onClose}></div>
+    <div class="addbox" ref=${box} onKeyDown=${(e) => { e.stopPropagation(); if (e.key === "Escape") onClose(); }}>
+      <h3>問い合わせ・データの提供</h3>
+      ${!st ? html`<div class="dim">${msg || "読み込み中…"}</div>` : !st.enabled ? html`<div class="note">この AutoDJ には送り先が設定されていません。</div>` : html`
+        <div class="set-h">問い合わせ</div>
+        <div class="add-sub">不具合・要望・「この曲の構成が変」など、何でも送ってください。いま開いている画面と曲名が一緒に届きます。</div>
+        <div class="inq-kinds">${INQ_KINDS.map((k) => html`<button key=${k} class=${`chip${kind === k ? " on" : ""}`} onClick=${() => setKind(k)}>${k}</button>`)}</div>
+        <textarea class="inq-text" rows="6" maxlength="4000" placeholder="どの曲で・何をしたら・どうなったか、を書いてもらえると助かります"
+          value=${text} onInput=${(e) => setText(e.target.value)}></textarea>
+        <label class="fld"><span>返信がほしい場合のメールアドレス<em class="hint">任意。書かなければ返信はしません</em></span>
+          <input type="email" value=${email} placeholder="（空でよい）" onInput=${(e) => setEmail(e.target.value)} /></label>
+
+        <div class="set-h">学習データの提供</div>
+        <div class="add-sub">${st.consent_text}</div>
+        <label class="chk"><input type="radio" name="share" checked=${st.share === true} onChange=${() => share(true)} /> 送ってよい</label>
+        <label class="chk"><input type="radio" name="share" checked=${st.share === false} onChange=${() => share(false)} /> 送らない</label>
+        <div class="dim">これまでに送った数: ${st.sent_total} 件${st.queued ? `・送信待ち ${st.queued} 件` : ""}</div>
+      `}
+      <div class="add-foot">
+        <span class=${msg ? "ng" : "dim"}>${msg || ""}</span>
+        <button class="cancel" onClick=${onClose}>閉じる</button>
+        ${st && st.enabled && html`<button class="send" disabled=${busy || !text.trim()} onClick=${send}>${busy ? "送信中…" : "問い合わせを送る"}</button>`}
+      </div>
+    </div>
+  </div>`;
+}
+
+// 初めて使うときに一度だけ「直したデータを送ってよいか」を聞く（送り先が設定されている AutoDJ だけ）
+function ConsentBar({ text, onAnswer }) {
+  return html`<div class="consent">
+    <div class="consent-t"><b>AutoDJ を賢くするのに協力してもらえますか？</b><br />${text}</div>
+    <div class="consent-b">
+      <button class="qr good" onClick=${() => onAnswer(true)}>送ってよい</button>
+      <button class="qr" onClick=${() => onAnswer(false)}>送らない</button>
+    </div>
+  </div>`;
+}
+
 function App() {
   const scale = useScale();
   const [screen, setScreen] = useState("boot");
@@ -2444,6 +2515,9 @@ function App() {
   useEffect(() => setMenuOpen(false), [screen]);
   const [dialog, setDialog] = useState(null);    // 曲を追加・ルートを追加
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [inquiryOpen, setInquiryOpen] = useState(false);
+  const [contrib, setContrib] = useState(null);     // 学習データの提供の同意（null = まだ聞いていない）
+  useEffect(() => { api("/api/contribute").then(setContrib).catch(() => {}); }, []);
   const [jobs, setJobs] = useState([]);          // 追加中・追加した曲（サーバの仕事）
   const [toast, setToast] = useState(null);
   const [askGenre, setAskGenre] = useState([]);   // 追加したけれどジャンルが無い曲（おすすめから選んでもらう）
@@ -2650,6 +2724,8 @@ function App() {
       setScreen("bridge"); } },
     { label: "構成を確かめる", sub: "聞いて区切り・拍を直す", onClick: () => { if (player) player.stop(); setBackTo(screen); setCheckInit(null); setScreen("check"); } },
     { label: "旧画面（曲ごとの解析を見る）", onClick: () => window.open("/classic", "_blank") },
+    { sep: true },
+    { label: "✉ 問い合わせ・データの提供", sub: "不具合・要望・構成が変", onClick: () => { setMenuOpen(false); setInquiryOpen(true); } },
   ];
   let body;
   if (screen === "boot") body = html`<${Loading} sub="曲を読み込んでいます" />`;
@@ -2684,6 +2760,15 @@ function App() {
       ${screen !== "boot" && screen !== "loading" && html`<${Menu} itemsRef=${menuRef} common=${common} open=${menuOpen} setOpen=${setMenuOpen}
         badge=${jobs.filter(jobActive).length} />`}
     </${MenuCtx.Provider}>
+    ${inquiryOpen && html`<${InquiryDialog} onClose=${() => { setInquiryOpen(false); api("/api/contribute").then(setContrib).catch(() => {}); }}
+      context=${{ screen, songs: (screen === "play" && plan ? plan.items.map((x) => x.title) : picks.map((t) => t.title)).slice(0, 10),
+                  check: screen === "check" && checkInit ? checkInit.tid : null }}
+      onDone=${(text) => setToast({ ok: true, text })} />`}
+    ${contrib && contrib.enabled && !contrib.asked && screen !== "boot" && screen !== "loading" && !inquiryOpen && html`<${ConsentBar}
+      text=${contrib.consent_text}
+      onAnswer=${async (v) => { try { setContrib(await post("/api/contribute", { share: v }));
+        setToast({ ok: true, text: v ? "ありがとうございます！直した構成と評価を送ります（☰ → 問い合わせ・データの提供 で変えられます）" : "送らない設定にしました（あとから変えられます）" }); }
+        catch (e) { setErr(e.message); } }} />`}
     ${settingsOpen && html`<${SettingsDialog} onClose=${() => setSettingsOpen(false)}
       onSaved=${() => { api("/api/sync").then(onSync).catch(() => {}); reload(); setToast({ ok: true, text: "設定を保存しました" }); }} />`}
     ${dialog && html`<${AddDialog} init=${dialog} tracks=${tracks} routes=${routes} onClose=${() => setDialog(null)}
