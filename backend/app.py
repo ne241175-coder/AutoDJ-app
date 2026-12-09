@@ -17,6 +17,7 @@ API（UI を差し替えてもこのまま使える）
   POST /api/tracks/<id>/analyze 解析を（再）実行
   GET  /api/check               曲ごとの構成の状態（確かめ済み / シート / 自動だけ）。確かめた方がよい順
   GET  /api/check/<id>          1曲の 自動の区切り・シートの構成（音源の時刻に合わせたもの）・確かめた構成
+  POST /api/check/<id>/claim    {"name"} この曲を直している印（20分・保存で外れる）。DELETE ?name= で外す
   POST /api/check/<id>          {"sections": [{"start", "label"}], "end"} → 確かめた構成を保存（学習・再生計画に使う）
   DELETE /api/check/<id>        確かめた構成を消す
   POST /api/learn               シートと確かめた構成で、区切り・同じ部分のまとめ方・サビの判定を学び直し、全曲の構成を
@@ -430,8 +431,29 @@ def check_list():
     # （自動の判定に迷いが多い曲）→ シート → 確かめ済み
     order = {"auto": 1, "sheet": 2, "check": 3}
     out.sort(key=lambda x: (0 if x["flags"] and x["status"] != "check" else order[x["status"]], -x["learn_value"], x["title"]))
-    return jsonify({"songs": out, "labels": checks.LABELS,
+    from .claims import all_claims
+    cl = all_claims()
+    for x in out:
+        x["claim"] = cl.get(x["id"])
+    done = sum(1 for x in out if x["status"] != "auto")
+    return jsonify({"songs": out, "labels": checks.LABELS, "progress": {"total": len(out), "done": done, "left": len(out) - done},
                     "reasons": {k: v["label"] for k, v in linkmodel.REASONS.items()}})
+
+
+@app.post("/api/check/<int:tid>/claim")
+def check_claim(tid):
+    """{"name"} この曲を直している印を付ける（付け直しも同じ）。ほかの人が作業中なら other にその名前"""
+    from .claims import claim
+    try:
+        return jsonify(claim(tid, (request.get_json(force=True) or {}).get("name")))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.delete("/api/check/<int:tid>/claim")
+def check_unclaim(tid):
+    from .claims import release
+    return jsonify({"ok": release(tid, request.args.get("name"))})
 
 
 @app.get("/api/check/<int:tid>")
@@ -483,6 +505,8 @@ def check_save(tid):
     from . import autosync, contribute, relearn
     autosync.bump()          # 画面に「曲の一覧（構成あり）」を読み直してもらう
     contribute.on_check(entry)               # 「送ってよい」を選んだ人だけ、開発者に送る
+    from .claims import release
+    release(tid)                             # 「作業中」の印を外す
     # 直した構成を正解に加えて、裏で学び直す（区切り・同じ部分のまとめ方・サビ → 全曲の構成を付け直す）
     if app.config.get("AUTO_LEARN", True):
         relearn.request_learn(f"「{entry['title']}」の構成を保存")

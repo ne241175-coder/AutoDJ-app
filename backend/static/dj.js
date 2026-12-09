@@ -1725,6 +1725,11 @@ function CheckScreen({ onBack, onError, onSaved, initial }) {
   const ctxRef = useRef(null), sched = useRef(-1e9), taps = useRef([]);
   const [list, setList] = useState(null);
   const [q, setQ] = useState("");
+  // みんなで分担するとき: 自分の名前（この端末のブラウザが覚える）と、「未入力だけ」の絞り込み
+  const [name, setNameS] = useState(() => { try { return localStorage.getItem("autodj.name") || ""; } catch (e) { return ""; } });
+  const [nameIn, setNameIn] = useState("");
+  const setName = (v) => { setNameS(v); try { localStorage.setItem("autodj.name", v); } catch (e) { /* なし */ } };
+  const [onlyTodo, setOnlyTodo] = useState(false);
   const [tid, setTid] = useState(null);
   const [d, setD] = useState(null);             // /api/check/<id>
   const [edit, setEdit] = useState(null);       // { sections: [{start, label}], end, from }
@@ -1740,6 +1745,19 @@ function CheckScreen({ onBack, onError, onSaved, initial }) {
   const peaks = useWave(tid);
   const loadList = () => api("/api/check").then(setList).catch((e) => onError(e.message));
   useEffect(() => { loadList(); pollLearn(false); }, []);
+  // ほかの人の「作業中」の印を見るため、一覧をときどき読み直す
+  useEffect(() => { const t = setInterval(() => api("/api/check").then(setList).catch(() => {}), 20000); return () => clearInterval(t); }, []);
+  // 開いている曲に「作業中」の印を付け直す（20分で外れるので、開いているあいだは5分ごとに）・画面を出るときは外す
+  const claimNow = async (id, who) => {
+    if (id == null || !who) return null;
+    try { return await post(`/api/check/${id}/claim`, { name: who }); } catch (e) { return null; }
+  };
+  const unclaim = (id, who) => { if (id != null && who) fetch(`/api/check/${id}/claim?name=${encodeURIComponent(who)}`, { method: "DELETE" }).catch(() => {}); };
+  useEffect(() => {
+    if (tid == null || !name) return undefined;
+    const t = setInterval(() => claimNow(tid, name), 5 * 60 * 1000);
+    return () => { clearInterval(t); unclaim(tid, name); };
+  }, [tid, name]);
   useEffect(() => { if (initial && initial.tid != null) { setFocus(initial.focus || null); open(initial.tid, true); } }, [initial && initial.n]);
   // 学び直しの進み具合（保存すると裏で学び直す）
   const pollLearn = async (wasRunning) => {
@@ -1838,6 +1856,10 @@ function CheckScreen({ onBack, onError, onSaved, initial }) {
     audio.pause();
     setTid(id); setD(null); setEdit(null); setMsg(null); setDirty(false); setSel(0); setTempo(null);
     if (!force) setFocus(null);
+    claimNow(id, name).then((c) => {
+      if (c && c.other) setMsg({ ok: false, text: `「${c.other}」さんがこの曲を直しているところかもしれません。分担が重ならないか確かめてください` });
+      loadList();
+    });
     try {
       const data = await api(`/api/check/${id}`);
       setD(data);
@@ -1941,7 +1963,8 @@ function CheckScreen({ onBack, onError, onSaved, initial }) {
     return () => window.removeEventListener("keydown", key);
   });
 
-  const songs = list ? list.songs.filter((s) => !q || s.title.toLowerCase().includes(q.toLowerCase())) : [];
+  const songs = list ? list.songs.filter((s) => (!q || s.title.toLowerCase().includes(q.toLowerCase())) && (!onlyTodo || s.status === "auto")) : [];
+  const pg = list && list.progress;
   const colorAt = (t) => { const i = secs.findIndex((s, k) => t >= s.start && t < ends[k]); return i >= 0 ? ROLE_COLOR[LABEL_ROLE[secs[i].label]] || "#888" : "#444"; };
   const dur = d ? d.duration : 1;
   const WW = 850;
@@ -1950,11 +1973,24 @@ function CheckScreen({ onBack, onError, onSaved, initial }) {
     <div class="ck-title">構成を確かめる</div>
     <div class="ck-sub">聞きながら区切りとラベルを直して保存 → 正解として学習・つなぎに使います</div>
     <div class="ck-list">
+      ${pg && html`<div class="ck-progress" title="シートの構成か、ここで確かめた構成がある曲の数">
+        <div class="ck-pg-t">構成あり <b>${pg.done}</b> / ${pg.total} 曲${pg.left ? html`（あと <b>${pg.left}</b> 曲）` : "（ぜんぶ埋まりました！）"}</div>
+        <div class="ck-pg-bar"><i style=${{ width: `${pg.total ? (100 * pg.done) / pg.total : 0}%` }}></i></div></div>`}
+      ${name ? html`<div class="ck-me">あなた: <b>${name}</b> <button class="mini" onClick=${() => { unclaim(tid, name); setName(""); }}>変える</button></div>`
+        : html`<div class="ck-me ask"><span>みんなで分担するときは名前を入れてください（開いた曲に「作業中」と出ます）</span>
+          <input class="ck-q" placeholder="名前" value=${nameIn} maxlength="20" onInput=${(e) => setNameIn(e.target.value)}
+            onKeyDown=${(e) => { e.stopPropagation(); if (e.key === "Enter" && nameIn.trim()) { setName(nameIn.trim()); claimNow(tid, nameIn.trim()).then(loadList); } }} />
+          <button class="mini" disabled=${!nameIn.trim()} onClick=${() => { setName(nameIn.trim()); claimNow(tid, nameIn.trim()).then(loadList); }}>決める</button></div>`}
+      <div class="ck-filter">
+        <button class=${`mini${!onlyTodo ? " on" : ""}`} onClick=${() => setOnlyTodo(false)}>すべて</button>
+        <button class=${`mini${onlyTodo ? " on" : ""}`} onClick=${() => setOnlyTodo(true)}>未入力だけ${pg ? `（${pg.left}）` : ""}</button>
+      </div>
       <input class="ck-q" placeholder="曲名でさがす" value=${q} onInput=${(e) => setQ(e.target.value)} />
       <div class="ck-items">
         ${!list ? html`<div class="ck-empty">読み込み中…</div>` : songs.map((s) => html`<button key=${s.id}
             class=${`ck-item${s.id === tid ? " on" : ""}`} onClick=${() => open(s.id)}>
           <span class="t">${s.title}</span>
+          ${s.claim && html`<span class=${`ck-claim${s.claim.name === name ? " me" : ""}`}>${s.claim.name === name ? "✋ あなたが作業中" : `🔒 ${s.claim.name} さんが作業中（${s.claim.minutes} 分前から）`}</span>`}
           <span class="b"><i style=${{ background: CHECK_BADGE[s.status][1] }}>${CHECK_BADGE[s.status][0]}</i>
             ${s.status === "auto" && html`<em title="自動の判定が迷っている所が多いほど、直したときに学習がよく伸びます">学習への効き目 ${pct(s.learn_value)}</em>`}
             ${s.status === "auto" && s.unsure > 0 && html`<em>自信のない区切り ${s.unsure}</em>`}

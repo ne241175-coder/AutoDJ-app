@@ -133,3 +133,41 @@ def test_relearn_runs_once_more_when_asked_while_running(monkeypatch):
     assert relearn.request_learn("1曲目", sync=True)
     st = relearn.status()
     assert len(n) == 2 and not st["running"] and st["error"] is None and st["summary"] == {"n_songs": 1}
+
+
+# ---------- みんなで分担するときの「作業中」の印（backend/claims.py） ----------
+def test_claims_expire_and_release(monkeypatch):
+    from backend import claims
+    monkeypatch.setattr(claims, "_claims", {})
+    t = [1000.0]
+    monkeypatch.setattr(claims.time, "time", lambda: t[0])
+    assert claims.claim(5, "あ")["other"] is None
+    assert claims.claim(5, "い")["other"] == "あ"          # 後から開いた人に、先にいた人を知らせる
+    t[0] += 60
+    assert claims.all_claims() == {5: {"name": "い", "minutes": 1}}
+    assert claims.release(5, "あ") is False and claims.release(5, "い") is True
+    claims.claim(6, "う")
+    t[0] += claims.CLAIM_MIN * 60 + 1
+    assert claims.all_claims() == {}
+    with pytest.raises(ValueError):
+        claims.claim(7, "  ")
+
+
+def test_check_list_shows_progress_and_claims_and_save_releases(env, monkeypatch):
+    from backend import claims
+    from backend.app import app
+    monkeypatch.setattr(claims, "_claims", {})
+    app.config["AUTO_LEARN"] = False
+    try:
+        c = app.test_client()
+        assert c.post("/api/check/1/claim", json={"name": "たろう"}).get_json()["other"] is None
+        assert c.post("/api/check/1/claim", json={"name": "はなこ"}).get_json()["other"] == "たろう"
+        assert c.post("/api/check/1/claim", json={}).status_code == 400
+        lst = c.get("/api/check").get_json()
+        assert lst["progress"] == {"total": 1, "done": 0, "left": 1}
+        assert lst["songs"][0]["claim"]["name"] == "はなこ"
+        c.post("/api/check/1", json={"sections": [{"start": 0, "label": "A"}, {"start": 50, "label": "サビ"}], "end": 100})
+        lst = c.get("/api/check").get_json()
+        assert lst["progress"] == {"total": 1, "done": 1, "left": 0} and lst["songs"][0]["claim"] is None
+    finally:
+        app.config.pop("AUTO_LEARN", None)
