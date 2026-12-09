@@ -11,6 +11,8 @@
  *   2. 関数「setup」を選んで ▶ 実行 → 許可 → 出てきた「取り出しの合言葉」を控える（開発者だけが使う。配布しない）
  *   3. 右上「デプロイ」→「新しいデプロイ」→ 種類「ウェブアプリ」、実行ユーザー「自分」、アクセス「全員」→ デプロイ
  *   4. ウェブアプリの URL を、AutoDJ の backend/contribute_endpoint.txt に書いて配布する
+ *   （問い合わせが届いたら、このシートの持ち主の Gmail に知らせる。最初に関数「testNotify」を ▶ 実行して
+ *    メールを送る許可を出す。止めるときは NOTIFY を false に）
  *   5. 集まったデータを取り出すとき（開発者の PC で）:
  *        python -m backend.cli contribute-pull --setup "URL" "取り出しの合言葉"   （最初の1回）
  *        python -m backend.cli contribute-pull
@@ -23,6 +25,8 @@ const FOLDER = 'AutoDJ 受付データ';
 const INQ_HEAD = ['受け付けた日時', '受付番号', '種類', '内容', '返信先（任意）', '画面・曲', 'バージョン', '使う人の番号', '対応'];
 const DATA_HEAD = ['受け付けた日時', '受付番号', '種類', '曲名', 'アーティスト', '概要', 'バージョン', '使う人の番号', 'ファイル'];
 const KINDS = ['check', 'tempo', 'feedback', 'reasons'];
+const NOTIFY = true;                     // 問い合わせが届いたらメールで知らせる
+const NOTIFY_PER_HOUR = 20;              // 知らせるメールは 1時間にこれまで（いたずらで受信箱が埋まらないように）
 const MAX_BYTES = 3 * 1024 * 1024;       // 1件の大きさの上限
 const PER_HOUR = 300;                    // 1人（client）あたり 1時間に受け付ける件数
 
@@ -103,6 +107,7 @@ function doPost(e) {
       if (seen_(sh, id)) return json_({ ok: true, dup: true });
       sh.appendRow([now, id, str_(p.category, 40), str_(p.text, 4000), str_(p.email, 200),
         str_(JSON.stringify(p.context || {}), 1000), str_(item.app_version, 20), client, '']);
+      notify_(id, p);
       return json_({ ok: true, id: id });
     }
     const sh = sheet_(DATA, DATA_HEAD);
@@ -149,4 +154,38 @@ function doGet(e) {
     return { row: after + 1 + i, kind: r[2], data: data };
   });
   return json_({ ok: true, items: items, next: after + n, done: after + n >= last });
+}
+
+// ---------- 問い合わせの通知 ----------
+function notify_(id, p) {
+  if (!NOTIFY) return;
+  try {
+    const cache = CacheService.getScriptCache();
+    const n = Number(cache.get('notify_n') || 0);
+    if (n >= NOTIFY_PER_HOUR) return;
+    cache.put('notify_n', String(n + 1), 3600);
+    const to = Session.getEffectiveUser().getEmail();      // このシート（ウェブアプリ）の持ち主
+    if (!to) return;
+    const ctx = p.context || {};
+    const body = [
+      `種類: ${str_(p.category, 40) || '-'}`,
+      `返信先: ${str_(p.email, 200) || '（なし）'}`,
+      `画面: ${str_(ctx.screen, 40) || '-'}　曲: ${(ctx.songs || []).slice(0, 5).join('、') || '-'}`,
+      '',
+      str_(p.text, 4000),
+      '',
+      `受付番号 ${id}`,
+      `一覧: ${SpreadsheetApp.getActive().getUrl()}`,
+    ].join('\n');
+    MailApp.sendEmail({ to: to, subject: `[AutoDJ] 問い合わせ: ${str_(p.category, 40) || 'その他'}`, body: body,
+      replyTo: /^[^\s@]+@[^\s@]+$/.test(str_(p.email, 200)) ? str_(p.email, 200) : undefined });
+  } catch (e) {
+    // 知らせられなくても、問い合わせはシートに残っている
+  }
+}
+
+/** 最初に1回 ▶ 実行: メールを送る許可を出し、自分にテストのメールを送る */
+function testNotify() {
+  notify_('test', { category: 'テスト', text: 'AutoDJ の問い合わせの通知のテストです。届いていれば設定は完了です。', email: '', context: { screen: 'test' } });
+  return Session.getEffectiveUser().getEmail();
 }
