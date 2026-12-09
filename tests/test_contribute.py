@@ -176,3 +176,28 @@ def test_collected_songs_reach_structure_learning(monkeypatch, tmp_path):
     monkeypatch.setattr(sheet, "load_cached", lambda *a, **k: ({}, {}))
     assert [k for k, *_ in learn.collect_chorus_truth()] == ["集めた:u:X"]
     assert [t for _, t, _, _ in structure_eval.truth_songs(need_bar_data=True)] == ["X"]
+
+
+def test_only_the_host_can_change_consent():
+    """--share で同じ Wi-Fi の人が開いているとき、同意を変えられるのは AutoDJ を動かしている PC だけ"""
+    from backend.app import app
+    c = app.test_client()
+    other = {"REMOTE_ADDR": "10.0.0.5"}
+    assert c.get("/api/contribute", environ_base=other).get_json()["can_change"] is False
+    r = c.post("/api/contribute", json={"share": True}, environ_base=other)
+    assert r.status_code == 403 and contribute.status()["share"] is None
+    assert c.get("/api/contribute").get_json()["can_change"] is True
+    r = c.post("/api/contribute", json={"share": False})
+    assert r.status_code == 200 and r.get_json()["share"] is False
+
+
+def test_password_protects_everything(monkeypatch):
+    import base64
+    from backend import app as appmod
+    monkeypatch.setattr(appmod, "_PASSWORD", "aikotoba")
+    c = appmod.app.test_client()
+    assert c.get("/api/contribute").status_code == 401
+    bad = {"Authorization": "Basic " + base64.b64encode(b"x:wrong").decode()}
+    ok = {"Authorization": "Basic " + base64.b64encode(b"x:aikotoba").decode()}
+    assert c.get("/api/contribute", headers=bad).status_code == 401
+    assert c.get("/api/contribute", headers=ok).status_code == 200

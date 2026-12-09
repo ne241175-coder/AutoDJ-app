@@ -2460,8 +2460,9 @@ function InquiryDialog({ context, onClose, onDone }) {
 
         <div class="set-h">学習データの提供</div>
         <div class="add-sub">${st.consent_text}</div>
-        <label class="chk"><input type="radio" name="share" checked=${st.share === true} onChange=${() => share(true)} /> 送ってよい</label>
-        <label class="chk"><input type="radio" name="share" checked=${st.share === false} onChange=${() => share(false)} /> 送らない</label>
+        <label class="chk"><input type="radio" name="share" disabled=${!st.can_change} checked=${st.share === true} onChange=${() => share(true)} /> 送ってよい</label>
+        <label class="chk"><input type="radio" name="share" disabled=${!st.can_change} checked=${st.share === false} onChange=${() => share(false)} /> 送らない</label>
+        ${!st.can_change && html`<div class="dim">（AutoDJ を動かしている PC の持ち主が決めています。いまは「${st.share === true ? "送ってよい" : st.share === false ? "送らない" : "まだ決めていない（送らない）"}」です）</div>`}
         <div class="dim">これまでに送った数: ${st.sent_total} 件${st.queued ? `・送信待ち ${st.queued} 件` : ""}</div>
       `}
       <div class="add-foot">
@@ -2764,7 +2765,7 @@ function App() {
       context=${{ screen, songs: (screen === "play" && plan ? plan.items.map((x) => x.title) : picks.map((t) => t.title)).slice(0, 10),
                   check: screen === "check" && checkInit ? checkInit.tid : null }}
       onDone=${(text) => setToast({ ok: true, text })} />`}
-    ${contrib && contrib.enabled && !contrib.asked && screen !== "boot" && screen !== "loading" && !inquiryOpen && !menuOpen && html`<${ConsentBar}
+    ${contrib && contrib.enabled && contrib.can_change && !contrib.asked && screen !== "boot" && screen !== "loading" && !inquiryOpen && !menuOpen && html`<${ConsentBar}
       text=${contrib.consent_text}
       onAnswer=${async (v) => { try { setContrib(await post("/api/contribute", { share: v }));
         setToast({ ok: true, text: v ? "ありがとうございます！直した構成と評価を送ります（☰ → 問い合わせ・データの提供 で変えられます）" : "送らない設定にしました（あとから変えられます）" }); }

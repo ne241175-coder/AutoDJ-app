@@ -684,17 +684,25 @@ def settings_save():
 
 
 # ---------- 問い合わせ・学習データの提供（backend/contribute.py） ----------
+def _is_local():
+    """この PC の画面からのアクセスか（--share で同じ Wi-Fi の人が開いているときは False）"""
+    return request.remote_addr in ("127.0.0.1", "::1")
+
+
 @app.get("/api/contribute")
 def contribute_status():
     from . import contribute
-    return jsonify(contribute.status())
+    return jsonify({**contribute.status(), "can_change": _is_local()})
 
 
 @app.post("/api/contribute")
 def contribute_set():
-    """{"share": true|false} 直した構成・評価を開発者に送るか"""
+    """{"share": true|false} 直した構成・評価を開発者に送るか。決められるのは この PC の持ち主だけ
+    （--share で開いているほかの人が押すと、全員の分の同意になってしまうので）"""
     from . import contribute
-    return jsonify(contribute.set_share(bool((request.get_json(force=True) or {}).get("share"))))
+    if not _is_local():
+        return jsonify({"error": "データを送るかどうかは、AutoDJ を動かしている PC の画面でだけ変えられます"}), 403
+    return jsonify({**contribute.set_share(bool((request.get_json(force=True) or {}).get("share"))), "can_change": True})
 
 
 @app.post("/api/inquiry")
@@ -932,6 +940,9 @@ def main():
     if a.share:
         for ip in _lan_ips():
             print(f"  同じネットの人はこちら: http://{ip}:{a.port}")
+        print("  パスワード: " + ("あり（AUTODJ_PASSWORD）。ユーザー名は何でもよい" if _PASSWORD else
+                               "なし（かけるなら AUTODJ_PASSWORD=合言葉 を付けて起動）"))
+        _keep_awake()
     from . import autosync, settings
     if autosync.INTERVAL_MIN > 0 and settings.sheet_configured():
         print(f"シートを {autosync.INTERVAL_MIN:g} 分ごとに取り込みます（AUTODJ_SYNC_MIN=0 で止める）")
@@ -939,6 +950,18 @@ def main():
     from . import contribute
     contribute.start()                       # 送れなかった問い合わせ・学習データを送り直す
     app.run(host="0.0.0.0" if a.share else "127.0.0.1", port=a.port, debug=False, threaded=True)
+
+
+def _keep_awake():
+    """共有中に Mac がスリープしてみんなが使えなくならないように（AutoDJ を閉じると元に戻る。ふたを閉じたときは眠る）"""
+    import subprocess
+    import sys
+    if sys.platform == "darwin":
+        try:
+            subprocess.Popen(["caffeinate", "-i", "-s", "-w", str(os.getpid())])
+            print("  共有しているあいだ、この Mac はスリープしません")
+        except OSError:
+            pass
 
 
 def _lan_ips():
