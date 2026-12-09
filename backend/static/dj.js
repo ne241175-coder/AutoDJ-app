@@ -2764,7 +2764,7 @@ function App() {
       context=${{ screen, songs: (screen === "play" && plan ? plan.items.map((x) => x.title) : picks.map((t) => t.title)).slice(0, 10),
                   check: screen === "check" && checkInit ? checkInit.tid : null }}
       onDone=${(text) => setToast({ ok: true, text })} />`}
-    ${contrib && contrib.enabled && !contrib.asked && screen !== "boot" && screen !== "loading" && !inquiryOpen && html`<${ConsentBar}
+    ${contrib && contrib.enabled && !contrib.asked && screen !== "boot" && screen !== "loading" && !inquiryOpen && !menuOpen && html`<${ConsentBar}
       text=${contrib.consent_text}
       onAnswer=${async (v) => { try { setContrib(await post("/api/contribute", { share: v }));
         setToast({ ok: true, text: v ? "ありがとうございます！直した構成と評価を送ります（☰ → 問い合わせ・データの提供 で変えられます）" : "送らない設定にしました（あとから変えられます）" }); }
